@@ -199,7 +199,7 @@ function renderSummary() {
   root.append(summary)
   const native = state.accounts?.native
   for (const failure of native?.failures || []) root.append(el("p", "inline-error", failure.message))
-  if (pageError) root.append(el("p", "inline-error", `状态刷新失败：${pageError}。当前显示上次读取结果。`))
+  if (pageError) root.append(el("p", "inline-error", `状态刷新失败：${pageError}。当前显示上次读取结果。`), button("重新连接", retryConnection))
 }
 
 function installButton(item) {
@@ -409,7 +409,7 @@ function renderSync() {
   box.append(row("账户同步", `${storeModel.syncLabel(state)} · ${state.accounts?.routeCount || 0} 个可用模型 · ${state.accounts?.keyCount || 0} 个授权 Key`))
   if (sync.errorCode) box.append(row("同步需要处理", sync.errorCode))
   const defaultsText = defaults.status === "complete" ? "上次初始化已完成，可再次执行" : defaults.status === "partial_failure" ? "上次有未完成项，可重新初始化" : defaults.status === "running" ? "正在初始化" : "等待手动初始化"
-  box.append(row("初始化状态", defaultsText), el("p", "settings-note", "每次点击并确认后，将重新检查 magpie-image 及已接管的 Agent，把生图模型设为 NovaFlow 的 gpt-image-2，更新渠道设为稳定版。此前自行修改的这两项设置会被重新设定。账户同步不执行初始化。"))
+  box.append(row("初始化状态", defaultsText), el("p", "settings-note", "每次点击并确认后，将重新检查 magpie-image 及已接管的 Agent，使用确认时选择的生图模型，更新渠道设为稳定版。已有可用生图选择会优先保留，更新渠道将设为稳定版。账户同步不执行初始化。"))
   for (const item of defaults.results || []) box.append(row(({ mcp: "生图 MCP", imageGen: "生图模型", updateChannel: "更新渠道" })[item.id] || item.id, item.message || item.status))
   const section = el("section", "config-initialization"), heading = el("div", "section-heading initialization-heading"), title = el("div")
   title.append(el("h2", "", "配置初始化"), el("p", "", "手动初始化 Magpie 设置，可重复执行"))
@@ -438,10 +438,34 @@ function renderSync() {
   root.append(section)
 }
 
-function confirmInitialization() {
+async function confirmInitialization() {
+  if (busy || resourceLoading) return
   const body = el("div")
-  body.append(el("p", "", "将安装 magpie-image 并关联当前已接管的 Agent，生图模型选择 NovaFlow 的 gpt-image-2，更新渠道设为稳定版。每次确认均重新执行，生图模型和更新渠道将覆盖为上述设置。MCP 关联会修改对应 Agent 配置，正在使用的 Agent 可能需要重新连接。"), button("确认初始化", () => run("initialize", {}, "初始化结果已更新，请查看各项状态", closeDialog), "primary"))
-  modal("初始化 Magpie 配置", body)
+  body.append(el("p", "muted", "正在读取可用生图模型…"))
+  const version = modal("初始化 Magpie 配置", body), key = accountKey
+  try {
+    const options = await command("initialization-options")
+    if (dialogVersion !== version || accountKey !== key || !dialog.open) return
+    const select = el("select")
+    select.id = "initialization-image-model"
+    select.append(new Option("请选择生图模型", ""))
+    for (const item of options.imageModels || []) select.append(new Option(`${item.name} · ${item.group}`, item.reference))
+    select.value = options.selectedImageModel || ""
+    const confirm = button("确认初始化", () => run("initialize", { image_model: select.value }, "初始化结果已更新，请查看各项状态", closeDialog), "primary")
+    const update = () => {
+      confirm.dataset.unavailable = String(!select.value)
+      confirm.disabled = !select.value || busy || resourceLoading
+    }
+    select.onchange = update
+    body.replaceChildren(el("p", "", "将安装 magpie-image 并关联已接管的 Agent，使用下方生图模型，更新渠道设为稳定版。每次确认均重新执行；MCP 关联会修改对应 Agent 配置，正在使用的 Agent 可能需要重新连接。"), field("生图模型", select))
+    if (options.catalogUnavailable) body.append(el("p", "muted", "部分供应商的模型暂时无法读取，请刷新模型后重试。"))
+    if (options.currentImageModelMissing) body.append(el("p", "muted", "原生图设置暂不可用，请选择一个已获取的模型。"))
+    if (!options.imageModels?.length) body.append(el("p", "inline-error", "暂无可用生图模型，请关闭弹窗并点击立即同步。"))
+    body.append(confirm)
+    update()
+  } catch (error) {
+    if (dialogVersion === version && key === accountKey) body.replaceChildren(el("p", "inline-error", error.message), button("重新读取", confirmInitialization))
+  }
 }
 
 function canContribute() {
@@ -638,25 +662,63 @@ async function syncNow() {
   await refreshResources(true, false)
 }
 
-async function load() {
+async function load(signal) {
   if (busy || loading || resourceLoading) return
   loading = true
   const version = revision
   try {
-    const result = await request("api/state")
-    if (version !== revision) return
+    const result = await request("api/state", undefined, { signal })
+    if (!result?.session || typeof result.session.status !== "string") throw new Error("NovaFlow 状态暂不可用，请重新连接")
+    if (signal?.aborted || version !== revision) return
     acceptState(result)
     pageError = ""
     render()
-  } catch (error) {
-    pageError = error.message
-    if (state) render()
-    else root.replaceChildren(el("p", "empty inline-error", `连接失败：${error.message}`), button("重试连接", load, "primary"))
   } finally { loading = false; lockControls() }
-  if (storeModel.companyVisible(state) && version === revision && (resourcesFor !== accountKey || Date.now() - resourcesAt > 5 * 60_000)) {
-    await refreshResources(resourcesFor !== accountKey, false)
+  if (!signal?.aborted && storeModel.companyVisible(state) && version === revision && (resourcesFor !== accountKey || Date.now() - resourcesAt > 5 * 60_000)) {
+    void refreshResources(resourcesFor !== accountKey, false)
   }
 }
+
+const polling = globalThis.createNovaFlowStatePolling({
+  read: load,
+  active: () => !document.hidden && globalThis.NovaFlowHost?.visible !== false && navigator.onLine !== false,
+  onError(error) {
+    if (!busy && !resourceLoading && (error.code === "PAGE_REQUEST_TIMEOUT" || error.code === "PAGE_RESPONSE_INVALID" || error instanceof TypeError) && globalThis.NovaFlowConnection?.recover({ onStalled: recoveryStalled })) {
+      polling.stop()
+      pageError = "正在重新连接 Magpie…"
+      if (state) render()
+      return
+    }
+    pageError = error.message
+    if (state) render()
+    else root.replaceChildren(el("p", "empty inline-error", `连接失败：${error.message}`), button("重试连接", retryConnection, "primary"))
+  },
+})
+function recoveryStalled() {
+  pageError = "无法自动重新连接，请关闭并重新打开 NovaFlow 插件页。无需退出账户。"
+  if (state) render()
+  else root.replaceChildren(el("p", "empty inline-error", pageError), button("重试连接", retryConnection, "primary"))
+}
+function retryConnection() {
+  if (globalThis.NovaFlowConnection?.recover({ manual: true, onStalled: recoveryStalled })) polling.stop()
+  else polling.retry()
+}
+function resumeConnection() {
+  if (document.hidden || globalThis.NovaFlowHost?.visible === false || navigator.onLine === false) {
+    polling.stop()
+    if (!document.hidden && navigator.onLine === false) {
+      pageError = "当前处于离线状态，恢复联网后将重新连接"
+      if (state) render()
+      else root.replaceChildren(el("p", "empty inline-error", pageError), button("重新连接", resumeConnection, "primary"))
+    }
+  } else polling.retry()
+}
+globalThis.NovaFlowHost?.onVisibility(resumeConnection)
+document.addEventListener("visibilitychange", resumeConnection)
+window.addEventListener("online", resumeConnection)
+window.addEventListener("offline", resumeConnection)
+window.addEventListener("pageshow", resumeConnection)
+window.addEventListener("pagehide", () => polling.stop())
 
 function onDialogBackdrop(event) {
   if (event.target !== dialog) return false
@@ -673,5 +735,4 @@ dialog.addEventListener("click", event => {
 })
 dialog.addEventListener("close", () => { backdropPressed = false; dialogVersion++ })
 document.getElementById("website").onclick = () => request("api/open-website", {}).catch((error) => toast(error.message))
-void load()
-setInterval(() => { if (!busy && !loading && !resourceLoading && !dialog.open) void load() }, 15000)
+resumeConnection()

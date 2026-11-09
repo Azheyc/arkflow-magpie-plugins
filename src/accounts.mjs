@@ -94,6 +94,7 @@ export class AccountManager {
       upstreamModelId: model.id,
       displayName: model.name || model.id,
       imageGeneration: model.draws === true,
+      videoGeneration: model.films === true,
     })))
     return {
       revision: this.revision,

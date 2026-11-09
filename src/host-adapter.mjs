@@ -211,8 +211,8 @@ export class MagpieHostAdapter {
     return join(cacheBase, "magpie", "models")
   }
 
-  async readProviderCatalog(id) {
-    if (!/^novaflow-key-[a-f0-9]{20}$/.test(id)) throw new Error("Invalid managed provider identifier")
+  async readProviderCatalog(id, { includeUnmanaged = false } = {}) {
+    if (!(includeUnmanaged ? /^[a-z0-9][a-z0-9_.-]{0,79}$/.test(id) : /^novaflow-key-[a-f0-9]{20}$/.test(id))) throw new Error("Invalid managed provider identifier")
     const path = join(this.providerCacheDirectory(), id + ".json")
     let cached
     try {
@@ -225,7 +225,7 @@ export class MagpieHostAdapter {
       throw new Error("Magpie model cache is unavailable")
     }
     return { models: cached.models.filter(model => typeof model.ID === "string").map(model => ({
-      id: model.ID, name: String(model.Name || model.ID), draws: model.Draws === true,
+      id: model.ID, name: String(model.Name || model.ID), draws: model.Draws === true, films: model.Films === true,
     })) }
   }
 
@@ -238,9 +238,41 @@ export class MagpieHostAdapter {
     return parsed
   }
 
+  async ensureLibraryDirectory(reportedDirectory) {
+    const configDirectory = this.directory || join(
+      isAbsolute(this.env.XDG_CONFIG_HOME || "") ? this.env.XDG_CONFIG_HOME : join(this.home, ".config"),
+      "magpie",
+    )
+    const libraryDirectory = join(resolve(configDirectory), "library")
+    if (!isAbsolute(reportedDirectory) || resolve(reportedDirectory) !== libraryDirectory) {
+      throw new Error("Magpie reported an unexpected Library directory")
+    }
+    const checkDirectory = async (path) => {
+      const info = await lstat(path)
+      if (!info.isDirectory() || info.isSymbolicLink() || (process.getuid && info.uid !== process.getuid())) {
+        throw new Error("Magpie Library directory ownership is invalid")
+      }
+    }
+    // Only create the fixed child of the host's existing configuration root.
+    // A fresh `magpie library` reports this directory before creating it.
+    await checkDirectory(configDirectory)
+    try {
+      await mkdir(libraryDirectory, { mode: 0o700 })
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error
+    }
+    await checkDirectory(libraryDirectory)
+    try {
+      await checkDirectory(join(libraryDirectory, "skills"))
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error
+    }
+    return realpath(libraryDirectory)
+  }
+
   async listSkills() {
     const view = await this.library()
-    const libraryDir = await realpath(view.libraryDir)
+    const libraryDir = await this.ensureLibraryDirectory(view.libraryDir)
     const skillsRoot = join(libraryDir, "skills")
     const rootInfo = await lstat(skillsRoot).catch(() => null)
     if (!rootInfo?.isDirectory() || rootInfo.isSymbolicLink()) {
@@ -341,8 +373,9 @@ export class MagpieHostAdapter {
     if (!ALIAS_RE.test(name)) throw new Error("Invalid managed skill alias")
     const targetAgents = normalizeAgentList(agents)
     await mkdir(this.sharedSkillsDir, { recursive: true, mode: 0o700 })
-    const staged = join(this.sharedSkillsDir, `.novaflow-${name}-${process.pid}-${Date.now()}`)
-    const destination = join(this.sharedSkillsDir, name)
+    let staged = join(this.sharedSkillsDir, `.novaflow-${name}-${process.pid}-${Date.now()}`)
+    let destination = join(this.sharedSkillsDir, name)
+    let inLibrary = false
     let moved = false
     let previous = null
     let phase = "stage"
@@ -354,14 +387,30 @@ export class MagpieHostAdapter {
       phase = "host"
       if (!this.available) await this.initialize()
       if (!this.available) throw new Error(this.lastError || "Magpie CLI is unavailable")
-      phase = "conflict"
+      phase = "library"
       const view = await this.library()
-      const libraryPath = join(await realpath(view.libraryDir), "skills", name)
+      const libraryPath = join(await this.ensureLibraryDirectory(view.libraryDir), "skills", name)
+      phase = "conflict"
       const exists = async path => {
         try { await lstat(path); return true } catch (error) { if (error?.code === "ENOENT") return false; throw error }
       }
       if (!replaceExisting && (view.skills.some(item => item.name.toLowerCase() === name.toLowerCase()) || await exists(libraryPath) || await exists(destination))) {
         throw new Error("Skill name is already in use")
+      }
+      // A handed-over skill lives in Library, not the shared staging
+      // directory. Update its files atomically without replacing its Library
+      // registration (agents, routed/direct and off-here choices belong to users).
+      if (replaceExisting && await exists(libraryPath)) {
+        const info = await lstat(libraryPath)
+        if (!info.isSymbolicLink()) {
+          if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid())) throw new Error("Invalid owned Library skill directory")
+          const next = join(dirname(libraryPath), `.novaflow-${name}-${process.pid}-${Date.now()}`)
+          await copyTree(staged, next)
+          await rm(staged, { recursive: true, force: true })
+          staged = next
+          destination = libraryPath
+          inLibrary = true
+        }
       }
       phase = "stage"
       try {
@@ -374,7 +423,7 @@ export class MagpieHostAdapter {
       await rename(staged, destination)
       moved = true
       phase = "handover"
-      await this.run(["library", "skill", "hand-over", name], { timeout: 60_000 })
+      if (!inLibrary) await this.run(["library", "skill", "hand-over", name], { timeout: 60_000 })
       if (targetAgents.length) {
         await this.run(["library", "skill", "agents", name, targetAgents.join(",")], { timeout: 60_000 })
       }
@@ -384,15 +433,20 @@ export class MagpieHostAdapter {
       const listed = await this.listSkills()
       const registered = listed.skills.some((item) => item.name === name)
       if (!registered) throw new Error("Magpie Library did not report the registered alias")
+      if (await hashPackageFiles(await packageFilesFromDirectory(libraryPath)) !== await hashPackageFiles(verified)) throw new Error("Magpie Library skill files do not match the verified package")
       if (previous) await rm(previous, { recursive: true, force: true })
       return { downloaded: true, registered, agents: registered ? targetAgents : [], available: false }
     } catch (error) {
       if (moved && !previous) await rm(destination, { recursive: true, force: true })
-      if (previous) await rename(previous, destination).catch(() => {})
+      if (previous) {
+        if (moved) await rm(destination, { recursive: true, force: true }).catch(() => {})
+        await rename(previous, destination).catch(() => {})
+      }
       const messages = {
         stage: "无法准备技能文件，请检查本机技能目录的写入权限和磁盘空间",
         verify: "技能复制后校验未通过，请重新下载安装",
         host: "Magpie 资料库命令不可用，请确认客户端安装完整",
+        library: "Magpie 资料库目录不可用，请检查目录位置、权限和磁盘空间后重试",
         conflict: "本机已有同名技能，请先在 Magpie 资料库处理同名项后重试；原技能未被覆盖",
         handover: "Magpie 接管技能失败，请检查资料库状态后重试",
         sync: "技能已接管，但 Magpie 资料库同步失败，请重试安装",

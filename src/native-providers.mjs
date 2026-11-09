@@ -204,7 +204,7 @@ export class NativeProviderSync {
         }
         if (needsIcon) iconQueue.push(current.id)
         if (JSON.stringify(current) !== JSON.stringify(next)) changed = true
-        if (!current.off && (refresh || nextEntries[current.id].pendingRefresh)) queue.push(current.id)
+        if (!current.off && (refresh || nextEntries[current.id].pendingRefresh || owned.catalogMetadataVersion !== 1)) queue.push(current.id)
       }
       for (const [id, wanted] of remaining) {
         const { keyId, groupName, balance, ...connection } = wanted
@@ -273,6 +273,7 @@ export class NativeProviderSync {
           const ledger = this.store.read(), entry = ledger.entries?.[id]
           if (entry && entry.fingerprints.includes(fingerprint(targets.providers.find(item => item.id === id)))) {
             entry.pendingRefresh = false
+            entry.catalogMetadataVersion = 1
             this.store.write(ledger)
           }
         } finally { unlock() }

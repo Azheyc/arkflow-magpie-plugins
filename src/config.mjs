@@ -1,5 +1,5 @@
 export const PLUGIN_ID = "novaflow"
-export const PLUGIN_VERSION = "1.6.3"
+export const PLUGIN_VERSION = "1.7.1"
 export const PRODUCTION_ORIGIN = "https://www.ycnovaflow.vip"
 export const PRODUCTION_ORIGIN_ALIASES = Object.freeze([
   PRODUCTION_ORIGIN,
@@ -16,6 +16,11 @@ export const HOST_API_EVIDENCE = Object.freeze({
   pageService: "magpie.page.service",
   webServiceBridge: "magpie.service",
 })
+
+export function servicePort(value = SERVICE_PORT) {
+  if (!Number.isSafeInteger(value) || value < 1024 || value > 65535) throw new Error("Magpie 服务端口无效，请重新打开插件")
+  return value
+}
 
 export function createRuntimeConfig() {
   return Object.freeze({

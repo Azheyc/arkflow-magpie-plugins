@@ -36,8 +36,8 @@ export class ManualInitialization {
       manual: true,
     }
   }
-  run() {
-    if (!this.pending) this.pending = this.apply().finally(() => { this.pending = null })
+  run(options = {}) {
+    if (!this.pending) this.pending = this.apply(options).finally(() => { this.pending = null })
     return this.pending
   }
   async editSetting(field, value) {
@@ -93,34 +93,65 @@ export class ManualInitialization {
     if (!after || after.command !== this.host.magpiePath || JSON.stringify(after.args) !== JSON.stringify(["mcp", "image"]) || !targets.every(id => after.agents?.includes(id)) || agents.some(id => !linked(id))) throw new Error("MCP 安装或 Agent 关联尚未确认，请重试")
     return targets.length ? `已安装并关联 ${targets.length} 个已接管 Agent` : "已安装，当前没有已接管的 Agent"
   }
-  async imageReference() {
-    const native = this.accounts.projection().native
-    for (const item of native?.providers || []) {
-      if (item.off) continue
-      const providers = (await readObject(join(this.directory, "providers.json"), true)).value.providers || []
-      const saved = providers.find(provider => provider.id === item.id)
-      if (!saved || saved.off || !saved.key) continue
-      const catalog = await this.host.readProviderCatalog(item.id)
-      if (catalog.models.some(model => model.id === "gpt-image-2" && model.draws === true)) return item.id + "/gpt-image-2"
+  async options() {
+    const settings = (await readObject(join(this.directory, "settings.json"), true)).value
+    const providers = (await readObject(join(this.directory, "providers.json"), true)).value.providers || []
+    const managed = new Map((this.accounts.projection().native?.providers || []).filter(item => !item.off).map(item => [item.id, item]))
+    const current = typeof settings.imageGen === "string" ? settings.imageGen : ""
+    const images = [], videos = []
+    let catalogUnavailable = false
+    for (const provider of providers) {
+      if (provider.off || typeof provider.id !== "string") continue
+      const owned = managed.get(provider.id)
+      if (!owned && !current.startsWith(provider.id + "/")) continue
+      let catalog
+      try { catalog = await this.host.readProviderCatalog(provider.id, { includeUnmanaged: !owned }) }
+      catch { catalogUnavailable = true; continue }
+      for (const model of catalog.models) {
+        const ref = provider.id + "/" + model.id
+        if (!owned && ref !== current) continue
+        const entry = { reference: ref, name: model.name || model.id, group: owned?.groupName || provider.name || provider.id }
+        const kind = settings.modelKinds?.[ref]
+        const automatic = !kind || kind === "auto"
+        if (kind === "image" || (automatic && model.draws === true && model.films !== true)) images.push(entry)
+        if (owned && (kind === "video" || (automatic && model.films === true))) videos.push(entry)
+      }
     }
-    throw new Error("Magpie 尚未获取到可用的 NovaFlow gpt-image-2 生图模型，请先点击立即同步或在 Magpie 供应商页面获取模型")
+    return {
+      imageModels: images,
+      catalogUnavailable,
+      selectedImageModel: images.some(item => item.reference === current) ? current : images.length === 1 ? images[0].reference : "",
+      currentImageModelMissing: !!current && !images.some(item => item.reference === current),
+      videoModelsAvailable: videos.length,
+      videoConfigured: !!settings.videoGen,
+    }
   }
 
-  async apply() {
+  async imageReference(imageModel = "") {
+    const options = await this.options()
+    const reference = imageModel || options.selectedImageModel
+    if (reference && options.imageModels.some(item => item.reference === reference)) return reference
+    if (options.imageModels.length > 1) throw new Error("请选择要使用的生图模型，再确认初始化")
+    throw new Error("尚未获取到可用生图模型，请先点击立即同步或在 Magpie 供应商页面获取模型")
+  }
+
+  async apply({ imageModel = "", assertCurrent = () => {} } = {}) {
     const marker = this.markerStore.read()
     marker.fields ||= {}
     const tasks = [
       ["mcp", () => this.imageMCP()],
       ["imageGen", async () => {
-        const reference = await this.imageReference()
+        const reference = await this.imageReference(imageModel)
+        assertCurrent()
         await this.editSetting("imageGen", reference)
-        return "已选择 NovaFlow / gpt-image-2"
+        return "已选择 " + reference.slice(reference.indexOf("/") + 1)
       }],
       ["updateChannel", async () => { await this.editSetting("updateChannel", "stable"); return "已设置为稳定版" }],
     ]
     marker.status = "running"
     this.markerStore.write(marker)
     for (const [id, task] of tasks) {
+      assertCurrent()
       try { marker.fields[id] = { status: "success", message: await task(), ...(id === "imageGen" ? { hostValidated: true } : {}) } }
       catch (error) { marker.fields[id] = { status: "failed", message: error.message } }
       marker.updatedAt = new Date().toISOString()

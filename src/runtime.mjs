@@ -1,6 +1,6 @@
 import { ApiClient } from "./api-client.mjs"
 import { AccountManager } from "./accounts.mjs"
-import { PRODUCTION_CONFIG, assertSupportedHost, compareVersions } from "./config.mjs"
+import { PRODUCTION_CONFIG, servicePort, assertSupportedHost, compareVersions } from "./config.mjs"
 import { CredentialLoader } from "./credentials.mjs"
 import { MagpieHostAdapter } from "./host-adapter.mjs"
 import { ManualInitialization } from "./manual-initialization.mjs"
@@ -15,6 +15,7 @@ import { NativeProviderSync } from "./native-providers.mjs"
 import { readFile } from "node:fs/promises"
 
 let singleton = null
+let initializing = null
 
 function hostDirectory(input) {
   const directory = input?.directory
@@ -25,12 +26,35 @@ function hostDirectory(input) {
 }
 
 export async function getRuntime(input, options = {}) {
+  if (initializing) {
+    const runtime = await initializing
+    runtime.attachInput(input)
+    return runtime
+  }
+  if (singleton) {
+    singleton.attachInput(input)
+    if (process.env.NOVAFLOW_PLUGIN_DISABLE_SERVICE !== "1") void singleton.start()
+    return singleton
+  }
+  initializing = initializeRuntime(input, options)
+  try { return await initializing }
+  catch (error) {
+    const failed = singleton
+    singleton = null
+    if (failed) await failed.stop()
+    throw error
+  } finally { initializing = null }
+}
+
+async function initializeRuntime(input, options = {}) {
   if (process.env.NOVAFLOW_PLUGIN_CLI_CHILD === "1") throw new Error("NovaFlow runtime is disabled in CLI children")
   if (singleton) {
     singleton.attachInput(input)
     return singleton
   }
-  const config = PRODUCTION_CONFIG
+  const port = servicePort(options.servicePort)
+  const temporaryService = port !== PRODUCTION_CONFIG.servicePort
+  const config = Object.freeze({ ...PRODUCTION_CONFIG, servicePort: port })
   const dataDir = defaultDataDir(hostDirectory(input))
   secureMkdir(dataDir)
 
@@ -107,7 +131,9 @@ export async function getRuntime(input, options = {}) {
     instanceId: instance.instanceId,
     snapshotStore: new JsonStore(`${dataDir}/sync-state.json`, { state: null }),
   })
+  const diagnostics = { phase: "starting", lastSuccessAt: "", recoveryCount: 0, errorCode: "" }
   const control = createNativeControl({
+    diagnostics,
     config,
     session,
     sync,
@@ -135,7 +161,7 @@ export async function getRuntime(input, options = {}) {
     hostVersion,
   })
 
-  let hooks = null
+  let hooks = null, starting = null, retryTimer = null, stopped = false
   const runtime = {
     config,
     dataDir,
@@ -156,25 +182,41 @@ export async function getRuntime(input, options = {}) {
       if (directory !== input.directory) throw new Error("Magpie changed input.directory while the plugin host was running")
       if (nextInput.client) runtime.client = nextInput.client
     },
-    async start() {
-      try {
-        await page.start()
-      } catch (error) {
-        runtime.serviceError = String(error?.code || "SERVICE_START_FAILED")
-        // The page cannot diagnose a service that never bound; say why on the
-        // host's stderr so operators see EADDRINUSE and friends instead of a
-        // page that silently keeps retrying.
-        console.error(
-          "novaflow-magpie-plugins: page service failed to start: " + (error?.message || error),
-        )
-      }
+    diagnostics,
+    start() {
+      if (stopped || page.server.listening) return Promise.resolve()
+      if (starting) return starting
+      clearTimeout(retryTimer)
+      diagnostics.phase = "starting"
+      starting = page.start().then(() => {
+        diagnostics.phase = "ready"
+        diagnostics.lastSuccessAt = new Date().toISOString()
+        diagnostics.errorCode = ""
+        runtime.serviceError = ""
+      }).catch(error => {
+        diagnostics.phase = "waiting"
+        diagnostics.errorCode = String(error?.code || "SERVICE_START_FAILED")
+        runtime.serviceError = diagnostics.errorCode
+        diagnostics.recoveryCount++
+        console.error("novaflow-magpie-plugins: page service unavailable: " + diagnostics.errorCode)
+        if (!stopped) {
+          retryTimer = setTimeout(() => void runtime.start(), Math.min(30_000, 2000 * diagnostics.recoveryCount))
+          retryTimer.unref?.()
+        }
+      }).finally(() => { starting = null })
+      return starting
     },
     async stop() {
+      stopped = true
+      clearTimeout(retryTimer)
       sync.stop()
+      if (starting) await starting
       await page.stop()
     },
   }
   singleton = runtime
+  // Bind the page before migrations, Library work or remote synchronization.
+  if (process.env.NOVAFLOW_PLUGIN_DISABLE_SERVICE !== "1") void runtime.start()
   runtime.client = input.client
   hooks = createNovaFlowProvider({
     client: input.client,
@@ -211,29 +253,39 @@ export async function getRuntime(input, options = {}) {
     sync.stop("NovaFlow session is no longer usable")
     void nativeProviders.clear().catch(() => { runtime.nativeCleanupFailed = true })
   })
-  // Retire only the old account placeholder, never native per-Key connections.
-  const legacyEntryRemoved = await nativeProviders.retireLegacyEntry()
-  const migrationStore = new JsonStore(`${dataDir}/page-login-migration.json`, {})
-  if (!migrationStore.read().hostAuthRetired && (legacyEntryRemoved || session.internalAuth()) && input.client?.auth?.remove) {
-    try {
-      await input.client.auth.remove({ path: { id: "novaflow" } })
-      migrationStore.write({ hostAuthRetired: true })
-    } catch { runtime.legacyAuthCleanupPending = true }
-  }
-  // Loading a saved session does not emit a login event. Resume polling on
-  // restart too; every sync still revalidates identity with NovaFlow.
-  if (session.internalAuth()) {
-    await nativeProviders.clearForeign()
-    sync.start()
-  } else if (Object.keys(nativeProviders.store.read().entries || {}).length) {
-    await nativeProviders.clear()
-  }
-  // The stock plugin page owns login through this protected loopback service.
-  if (process.env.NOVAFLOW_PLUGIN_DISABLE_SERVICE !== "1") void runtime.start()
+  // Page startup and the host hook return must not wait for filesystem
+  // migration, host auth cleanup or remote model discovery.
+  runtime.ready = (async () => {
+    // Non-page CLI hosts receive a private temporary port from Magpie. They
+    // must not run background account migrations or mutate native connections.
+    if (temporaryService) return
+    // Retire only the old account placeholder, never per-Key connections.
+    const legacyEntryRemoved = await nativeProviders.retireLegacyEntry()
+    // Resume the current account before optional legacy auth cleanup, which
+    // may depend on a host bridge that is not answering.
+    if (session.internalAuth()) {
+      await nativeProviders.clearForeign()
+      if (!stopped) sync.start()
+    } else if (Object.keys(nativeProviders.store.read().entries || {}).length) {
+      await nativeProviders.clear()
+    }
+    const migrationStore = new JsonStore(`${dataDir}/page-login-migration.json`, {})
+    if (!migrationStore.read().hostAuthRetired && (legacyEntryRemoved || session.internalAuth()) && input.client?.auth?.remove) {
+      try {
+        await input.client.auth.remove({ path: { id: "novaflow" } })
+        migrationStore.write({ hostAuthRetired: true })
+      } catch { runtime.legacyAuthCleanupPending = true }
+    }
+  })().catch(error => {
+    runtime.initializationError = String(error?.code || "INITIALIZATION_PENDING")
+    if (!stopped && !temporaryService && session.internalAuth()) sync.start()
+  })
+
   return runtime
 }
 
 export async function resetRuntimeForTest() {
+  if (initializing) await initializing.catch(() => {})
   if (!singleton) return
   await singleton.stop()
   singleton = null

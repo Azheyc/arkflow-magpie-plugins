@@ -3,6 +3,7 @@ import { connectionCredentials } from "./native-auth.mjs"
 const OPERATIONS = new Set([
   "login",
   "initialize",
+  "initialization-options",
   "status",
   "sync",
   "skill-store",
@@ -40,6 +41,7 @@ export function createNativeControl({
   preferencesStore,
   defaults,
   forgetHostAuth,
+  diagnostics = {},
   hostVersion = config.hostMinVersion,
 }) {
   let signingIn = false
@@ -61,6 +63,7 @@ export function createNativeControl({
         hostVersion,
         hostMinVersion: config.hostMinVersion,
         compatible: true,
+        diagnostics: { ...diagnostics },
       },
       session: session.projection(),
       sync: { ...sync.projection(), skills: skillState },
@@ -105,10 +108,20 @@ export function createNativeControl({
       }
       case "status":
         return state()
-      case "initialize":
+      case "initialization-options": {
         authenticated(session, "请先连接 NovaFlow 再初始化")
-        await defaults.run()
+        const owner = session.ownership()
+        const result = await defaults.options()
+        session.assertOwnership(owner)
+        return result
+      }
+      case "initialize": {
+        authenticated(session, "请先连接 NovaFlow 再初始化")
+        const owner = session.ownership()
+        await defaults.run({ imageModel: String(payload.image_model || ""), assertCurrent: () => session.assertOwnership(owner) })
+        session.assertOwnership(owner)
         return state()
+      }
       case "sync":
         await sync.syncNow("native")
         return state()

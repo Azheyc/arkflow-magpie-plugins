@@ -10,7 +10,7 @@ Connect stock Magpie to NovaFlow, use the AI models authorized for your account,
 - **Configuration initialization** can be repeated; details start collapsed while the action stays visible.
 - **Light and dark themes** following Magpie.
 
-Requires Magpie **0.1.2058 or newer** and a [NovaFlow account](https://www.ycnovaflow.vip). The plugin uses the `www` server as canonical and also accepts the official `https://ycnovaflow.vip` domain; no server setup is needed.
+Requires Magpie **0.1.2058 or newer** and a [NovaFlow account](https://www.ycnovaflow.vip). Magpie **0.1.3375 or newer** is recommended for full lifecycle recovery and skill routing support. The plugin uses the `www` server as canonical and also accepts the official `https://ycnovaflow.vip` domain; no server setup is needed.
 
 ## Install
 
@@ -22,7 +22,7 @@ magpie plugin add github:Azheyc/novaflow-magpie-plugins
 
 Alternatively, download a production archive from [Releases](https://github.com/Azheyc/novaflow-magpie-plugins/releases), extract it, and select the extracted directory in Magpie. Do not add the `.tgz` file directly as a plugin directory.
 
-Installation adds a **NovaFlow** sidebar entry; signing in creates native group providers for authorized keys. Avoid enabling multiple NovaFlow copies together.
+Installation adds a **NovaFlow** sidebar entry, also accessible from provider and Agent row menus; signing in creates native group providers for authorized keys. Avoid enabling multiple NovaFlow copies together.
 
 ## Sign in
 
@@ -43,6 +43,16 @@ Upgrading from 1.6.0 preserves existing group providers, model choices and the s
 
 When upgrading from 1.5.x, select a model from a native provider in each Agent; old `nf:` references are no longer forwarded. Run **Initialize configuration** again to select an image model. Signing out clears the local session and connections still owned by the plugin, while keeping manually added providers and installed skills. It does not revoke the platform connection key or sign out other devices. Disabling or uninstalling the plugin does not sign out; sign out before uninstalling.
 
+## Image and video models
+
+NovaFlow marks supported image and video models in its catalog, so Magpie automatically recognizes Seedance models as video models when discovering the catalog. Explicit model types and disabled providers are preserved. After an upgrade, enabled managed providers refresh their catalog once. Use **Sync now** to retry a failed refresh.
+
+## Connection recovery
+
+Connection waits are bounded and show **Reconnect** on failure. Returning to the page or going online reads the current state again. Installation, sharing and login are not automatically repeated. After an operation times out, refresh its status before retrying. A failed local connection attempts to return through the official plugin entry to restart its host. If recovery fails, close and reopen the NovaFlow page; signing out is unnecessary.
+
+Modern Magpie CLI hosts use a temporary page-service port without competing for the desktop service port.
+
 ## Menu bar balance
 
 In Magpie settings, select an enabled **NovaFlow · group name** under **Allowances in the menu bar**. Personal accounts show their available personal balance; enterprise accounts show the company's shared available balance in CNY. Group providers read the same account balance.
@@ -55,6 +65,7 @@ Enterprise members can browse their company's skill store, filter by category or
 
 - Installation and updates are manual; the entire catalog is never installed automatically.
 - Success requires an actual Magpie Library registration. Associate installed skills with Agents in Magpie Library.
+- Magpie Library is initialized automatically on first use; no manual folder creation is needed.
 - New installations use the original skill identifier. Existing same-name local skills are not overwritten.
 - Withdrawal or deletion keeps installed copies, but disables remote downloads and updates.
 
@@ -71,15 +82,17 @@ The description is prefilled from the local Library and remains editable. No ski
 
 Company administrators manage categories, uploads, availability, deletion and versions on NovaFlow's **Skills and sync** page. Personal accounts retain account sync and initialization; company skill controls are disabled with guidance for opening an enterprise account.
 
+Skill updates preserve existing Agent associations and routed/direct choices. The plugin does not enable skill routing automatically.
+
 ## Initialize configuration
 
 Initialization runs only after you click and confirm it. You can repeat it to:
 
 - Install built-in `magpie-image` MCP and associate Agents already managed by Magpie.
-- Select the authorized NovaFlow `gpt-image-2` image model.
+- Choose an available image model, keeping the current valid choice when possible. Authorized models such as `gpt-image-2`, `gpt-image-2.5` and `gpt-image-2.6` are supported.
 - Set the Magpie update channel to stable.
 
-Sign in to NovaFlow and let Magpie discover `gpt-image-2` as an image model on an enabled native provider. Sign-in, background sync and **Sync now** do not initialize settings. Repeating initialization reapplies these settings; MCP changes may cause Agents to reload configuration.
+Sign in to NovaFlow and let Magpie discover image models first. If several are available and there is no current valid choice, select one in the dialog. Sign-in, background sync and **Sync now** do not initialize settings. Repeating initialization reapplies these settings; MCP changes may cause Agents to reload configuration.
 
 ## Connection and data
 

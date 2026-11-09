@@ -15,6 +15,7 @@ const MAGPIE_DESKTOP_ORIGINS = new Set([
 const BODY_LIMIT = 1 << 20
 const STATIC = new Map([
   ["/", ["service.html", "text/html; charset=utf-8"]],
+  ["/connection.js", ["connection.js", "text/javascript; charset=utf-8"]],
   ["/request.js", ["request.js", "text/javascript; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/theme.js", ["theme.js", "text/javascript; charset=utf-8"]],
@@ -304,12 +305,19 @@ export function createPageServer({
     if (address && typeof address === "object") actualPort = address.port
   })
 
+  let starting = null
   return {
     server,
     get port() {
       return actualPort
     },
-    async start() {
+    start() {
+      if (server.listening) return Promise.resolve()
+      if (starting) return starting
+      starting = this.listen().finally(() => { starting = null })
+      return starting
+    },
+    async listen() {
       if (server.listening) return
       // A restarted Magpie can still be draining the previous host for a
       // moment; wait briefly for the fixed port instead of failing the whole
@@ -339,6 +347,7 @@ export function createPageServer({
       }
     },
     async stop() {
+      if (starting) await starting.catch(() => {})
       if (!server.listening) return
       await new Promise((resolve) => server.close(resolve))
     },

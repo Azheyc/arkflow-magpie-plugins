@@ -200,8 +200,18 @@ export async function verifyDownloadedPackage(bytes, { packageHash, manifest }) 
   const normalized = validatePackageEntries(entries)
   const generated = manifestFor(normalized)
   if (!Array.isArray(manifest) || manifest.length !== generated.length) throw new Error("Skill package manifest mismatch")
-  for (let i = 0; i < generated.length; i++) {
-    if (generated[i].path !== manifest[i]?.path || generated[i].size !== manifest[i]?.size || generated[i].sha256 !== manifest[i]?.sha256) {
+  const expectedByPath = new Map()
+  const seen = new Set()
+  for (const file of manifest) {
+    const path = normalizeZipPath(file?.path)
+    const lowered = path.toLowerCase()
+    if (seen.has(lowered)) throw new Error("Skill package manifest mismatch")
+    seen.add(lowered)
+    expectedByPath.set(path, file)
+  }
+  for (const file of generated) {
+    const expected = expectedByPath.get(file.path)
+    if (!expected || file.size !== expected.size || file.sha256 !== expected.sha256) {
       throw new Error("Skill package manifest mismatch")
     }
   }
