@@ -8,7 +8,6 @@ let state = null, busy = false, loading = false, resourceLoading = false
 let local = null, localError = "", storeError = "", pageError = ""
 let accountKey = "", resourcesFor = "", resourcesAt = 0, revision = 0, toastTimer, dialogVersion = 0
 let loginError = ""
-let initializationExpanded = false
 let category = "all", installationFilter = "all", query = ""
 let shareDraft = null
 let backdropPressed = false
@@ -165,7 +164,7 @@ function timeLabel(value) {
 
 function renderHeader() {
   const session = state.session || {}, header = el("header", "page-header"), who = el("div", "identity"), name = el("div")
-  name.append(el("h1", "", "NovaFlow"), el("p", "identity-subtitle", "技能与配置初始化"))
+  name.append(el("h1", "", "NovaFlow"), el("p", "identity-subtitle", "账户与技能同步"))
   const mark = el("img", "brand-icon")
   mark.src = "logo.png"
   mark.alt = ""
@@ -401,71 +400,6 @@ function field(title, input, hint = "") {
   return label
 }
 
-function renderInitialization() {
-  const sync = state.sync || {}, defaults = state.defaults || sync.defaults || {}, box = el("div", "disclosure-body")
-  box.append(row("账户同步", `${storeModel.syncLabel(state)} · ${state.accounts?.routeCount || 0} 个可用模型 · ${state.accounts?.keyCount || 0} 个授权 Key`))
-  if (sync.errorCode) box.append(row("同步需要处理", sync.errorCode))
-  const defaultsText = defaults.status === "complete" ? "上次初始化已完成，可再次执行" : defaults.status === "partial_failure" ? "上次有未完成项，可重新初始化" : defaults.status === "running" ? "正在初始化" : "尚未初始化"
-  box.append(row("初始化状态", defaultsText))
-  for (const item of defaults.results || []) {
-    const label = { mcp: "生图 MCP", imageGen: "生图模型" }[item.id]
-    if (label) box.append(row(label, item.message || item.status))
-  }
-  const section = el("section", "config-initialization"), heading = el("div", "initialization-heading")
-  box.id = "initialization-details"
-  const action = button("初始化配置", confirmInitialization, "primary")
-  const toggle = el("button", "initialization-toggle")
-  const chevron = el("span", "initialization-chevron", "⌄")
-  chevron.setAttribute("aria-hidden", "true")
-  toggle.type = "button"
-  toggle.id = "initialization-toggle"
-  toggle.setAttribute("aria-controls", box.id)
-  toggle.append(el("strong", "", "配置初始化"), chevron)
-  const updateExpanded = () => {
-    box.hidden = !initializationExpanded
-    toggle.setAttribute("aria-expanded", String(initializationExpanded))
-  }
-  toggle.onclick = () => {
-    initializationExpanded = !initializationExpanded
-    updateExpanded()
-  }
-  heading.onclick = event => { if (event.target === heading) toggle.onclick() }
-  updateExpanded()
-  heading.append(toggle, action)
-  section.append(heading, box)
-  root.append(section)
-}
-
-async function confirmInitialization() {
-  if (busy || resourceLoading) return
-  const body = el("div")
-  body.append(el("p", "muted", "正在读取可用生图模型…"))
-  const version = modal("初始化 Magpie 配置", body), key = accountKey
-  try {
-    const options = await command("initialization-options")
-    if (dialogVersion !== version || accountKey !== key || !dialog.open) return
-    const select = el("select")
-    select.id = "initialization-image-model"
-    select.append(new Option("请选择生图模型", ""))
-    for (const item of options.imageModels || []) select.append(new Option(`${item.name} · ${item.group}`, item.reference))
-    select.value = options.selectedImageModel || ""
-    const confirm = button("确认初始化", () => run("initialize", { image_model: select.value }, "初始化结果已更新，请查看各项状态", closeDialog), "primary")
-    const update = () => {
-      confirm.dataset.unavailable = String(!select.value)
-      confirm.disabled = !select.value || busy || resourceLoading
-    }
-    select.onchange = update
-    body.replaceChildren(el("p", "", "每次确认均重新执行，应用所选生图模型，并将 magpie-image 关联到已接管的 Agent。正在使用的 Agent 可能需要重新连接。"), field("生图模型", select))
-    if (options.catalogUnavailable) body.append(el("p", "muted", "部分供应商的模型暂时无法读取，请刷新模型后重试。"))
-    if (options.currentImageModelMissing) body.append(el("p", "muted", "原生图设置暂不可用，请选择一个已获取的模型。"))
-    if (!options.imageModels?.length) body.append(el("p", "inline-error", "暂无可用生图模型，请关闭弹窗并点击立即同步。"))
-    body.append(confirm)
-    update()
-  } catch (error) {
-    if (dialogVersion === version && key === accountKey) body.replaceChildren(el("p", "inline-error", error.message), button("重新读取", confirmInitialization))
-  }
-}
-
 function canContribute() {
   return storeModel.enterprise(state) && state?.session?.capabilities?.contribute_skills === true
 }
@@ -634,7 +568,7 @@ function renderLoginSetup(setup) {
     const title = el("h1", "", failed ? "部分设置需要处理" : settled ? "同步完成" : "正在准备 NovaFlow")
     title.id = "setup-title"
     title.setAttribute("aria-live", "polite")
-    const subtitle = el("p", "setup-subtitle", failed ? "可以重试，或进入插件查看详情。" : settled ? "现在可以开始使用你的工作区。" : "正在同步账户数据并配置 Magpie。")
+    const subtitle = el("p", "setup-subtitle", failed ? "可以重新同步，或先进入插件。" : settled ? "现在可以开始使用你的工作区。" : "正在同步账户数据并配置 Magpie。")
     const steps = el("ol", "setup-steps")
     const syncState = stage === "sync" ? "running" : stage === "sync_error" ? "failed" : "done"
     const configState = { sync: "pending", sync_error: "pending", config: "running", config_error: "failed", done: "done" }[stage]
@@ -682,7 +616,6 @@ function render() {
     renderHeader()
     renderSummary()
     renderStore()
-    renderInitialization()
   } else renderLogin()
   lockControls()
   const restored = focusId && document.getElementById(focusId)

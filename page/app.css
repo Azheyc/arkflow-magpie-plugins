@@ -127,7 +127,7 @@ input[type="checkbox"] { width: 14px; height: 14px; margin: 0; flex: none; accen
 .connection-dot, .status-dot.ready { background: var(--green); }
 
 /* Plugin state uses quiet rows, separate from the imported discovery cards. */
-.sync-summary, .config-initialization { border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.sync-summary { border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .sync-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-bottom: 20px; }
 .summary-main { gap: 8px; min-width: 0; flex-wrap: wrap; }
 .summary-main > strong { font-size: 12px; font-weight: 500; }
@@ -189,14 +189,6 @@ button.text.sync-action:disabled, button.text.primary:disabled { opacity: 1; col
 .login-features dd { margin: 6px 0 0; line-height: 1.6; color: var(--fg-2); }
 .login-steps { display: grid; gap: 10px; margin: 18px 0; padding-left: 22px; color: var(--fg-2); font-size: 12px; }
 .login-steps li { padding-left: 3px; }
-.config-initialization { margin-top: 12px; }
-.initialization-heading { display: flex; align-items: center; padding-right: 12px; cursor: pointer; }
-.initialization-heading > .primary { flex: none; }
-button.initialization-toggle { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 47px; padding: 10px 12px; border-radius: 9px; text-align: left; cursor: pointer; }
-.initialization-toggle strong { font-size: 12px; font-weight: 500; }
-.initialization-chevron { flex: none; color: var(--muted); font-size: 16px; line-height: 1; transition: transform .14s var(--ease); }
-.initialization-toggle[aria-expanded="true"] .initialization-chevron { transform: rotate(180deg); }
-.disclosure-body { padding: 0 14px 14px; border-top: 1px solid var(--line-2); }
 .row { justify-content: space-between; min-height: 44px; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
 .row > div { min-width: 0; }
 .row:last-child { border: 0; }
@@ -248,7 +240,6 @@ footer button { padding: 1px 0; color: var(--accent); font-size: 11px; }
   .store-toolbar { align-items: stretch; }
   .search-box.pm-find { width: 100%; max-width: none; order: 3; margin-left: 0; }
   .skill-grid.pm-grid { grid-template-columns: minmax(0, 1fr); }
-  .disclosure-body { padding: 0 12px 12px; }
   .row { align-items: flex-start; gap: 10px; }
   .row > button { flex: none; align-self: center; }
   .agent-choices { gap: 8px 12px; }

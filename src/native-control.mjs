@@ -6,8 +6,6 @@ const OPERATIONS = new Set([
   "cancel-login",
   "finish-setup",
   "retry-setup",
-  "initialize",
-  "initialization-options",
   "status",
   "sync",
   "skill-store",
@@ -117,20 +115,6 @@ export function createNativeControl({
             if (current?.id === id && current.stage === "sync") return sync.syncNow("login")
           }).catch(() => session.setSetupStage(id, "sync", "sync_error"))
         }
-        return state()
-      }
-      case "initialization-options": {
-        authenticated(session, "请先连接 NovaFlow 再初始化")
-        const owner = session.ownership()
-        const result = await defaults.options()
-        session.assertOwnership(owner)
-        return result
-      }
-      case "initialize": {
-        authenticated(session, "请先连接 NovaFlow 再初始化")
-        const owner = session.ownership()
-        await defaults.run({ imageModel: String(payload.image_model || ""), assertCurrent: () => session.assertOwnership(owner) })
-        session.assertOwnership(owner)
         return state()
       }
       case "sync":

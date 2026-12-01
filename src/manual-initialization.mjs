@@ -35,7 +35,7 @@ export class ManualInitialization {
         : complete ? "complete" : needsImageCheck ? "partial_failure" : marker.status === "wait_config" || !marker.status ? "pending" : marker.status,
       fields: Object.keys(fields).filter(key => fields[key].status === "success" && !(key === "imageGen" && needsImageCheck)),
       failures: Object.entries(fields).filter(([key, item]) => !["success", "skipped"].includes(item.status) || (key === "imageGen" && needsImageCheck)).map(([key]) => key),
-      results: Object.entries(fields).map(([id, item]) => ({ id, status: id === "imageGen" && needsImageCheck ? "pending" : item.status, message: id === "imageGen" && needsImageCheck ? "请点击初始化配置，重新确认生图模型" : item.message || "" })),
+      results: Object.entries(fields).map(([id, item]) => ({ id, status: id === "imageGen" && needsImageCheck ? "pending" : item.status, message: id === "imageGen" && needsImageCheck ? "生图模型将在下次登录时重新确认" : item.message || "" })),
       updatedAt: marker.updatedAt || "",
       manual: marker.automatic !== true,
     }
@@ -169,7 +169,7 @@ export class ManualInitialization {
       try {
         const message = await task()
         marker.fields[id] = message ? { status: "success", message, ...(id === "imageGen" ? { hostValidated: true } : {}) }
-          : { status: "skipped", message: "暂无可自动选择的生图模型，可稍后在配置初始化中选择。" }
+          : { status: "skipped", message: "暂无可自动选择的生图模型，可在 Magpie 设置中选择。" }
       }
       catch (error) { marker.fields[id] = { status: "failed", message: error.message } }
       assertCurrent()
