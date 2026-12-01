@@ -127,7 +127,8 @@ input[type="checkbox"] { width: 14px; height: 14px; margin: 0; flex: none; accen
 .connection-dot, .status-dot.ready { background: var(--green); }
 
 /* Plugin state uses quiet rows, separate from the imported discovery cards. */
-.sync-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); margin-bottom: 20px; }
+.sync-summary, .config-initialization { border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.sync-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-bottom: 20px; }
 .summary-main { gap: 8px; min-width: 0; flex-wrap: wrap; }
 .summary-main > strong { font-size: 12px; font-weight: 500; }
 .summary-detail { gap: 6px 14px; color: var(--muted); font-size: 11px; flex-wrap: wrap; }
@@ -175,21 +176,26 @@ button.text.sync-action:disabled, button.text.primary:disabled { opacity: 1; col
 .empty-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--pill); color: var(--fg-2); font-size: 18px; }
 .inline-error { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--red) 25%, var(--line)); background: var(--red-soft); color: var(--red); font-size: 12px; border-radius: 7px; margin: 8px 0; overflow-wrap: anywhere; }
 .inline-error[hidden] { display: none; }
-.login-panel { max-width: 480px; margin: 48px auto; padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-.login-panel h2 { margin-bottom: 6px; }
-.login-panel > p { font-size: 12px; }
-.login-symbol { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 14px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 20px; }
+.login-panel { max-width: 920px; margin: clamp(16px, 6vh, 64px) auto 0; border: 1px solid var(--line); border-radius: 22px; background: var(--card); overflow: hidden; }
+.login-hero { display: grid; justify-items: center; text-align: center; padding: clamp(36px, 7vh, 84px) 24px; background: radial-gradient(ellipse at 50% 0, var(--accent-soft), transparent 72%); }
+.login-hero .brand-icon { width: 64px; height: 64px; margin-bottom: 22px; }
+.login-hero h1 { font-size: clamp(26px, 4.5vw, 46px); letter-spacing: -.035em; text-wrap: balance; }
+.login-lead { max-width: 36em; margin: 14px 0 26px; font-size: clamp(14px, 1.7vw, 16px); line-height: 1.7; text-wrap: pretty; }
+.login-hero button.text.login-action { min-height: 46px; padding: 0 30px; border-radius: 12px; font-size: 16px; font-weight: 600; }
+.login-hero .field { width: min(100%, 380px); margin-top: 18px; text-align: left; }
+.login-features { margin: 0; padding: 24px clamp(20px, 4vw, 44px); display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 24px; border-top: 1px solid var(--line); }
+.login-features > div + div { padding-left: 24px; border-left: 1px solid var(--line); }
+.login-features dt { font-weight: 600; font-size: 15px; }
+.login-features dd { margin: 6px 0 0; line-height: 1.6; color: var(--fg-2); }
 .login-steps { display: grid; gap: 10px; margin: 18px 0; padding-left: 22px; color: var(--fg-2); font-size: 12px; }
 .login-steps li { padding-left: 3px; }
-.disclosure { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
-.disclosure > summary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: default; list-style: none; }
-.disclosure > summary::-webkit-details-marker { display: none; }
-.disclosure > summary > div { flex: 1; min-width: 0; }
-.disclosure > summary h2 { font-size: 12.5px; font-weight: 600; }
-.disclosure > summary p { font-size: 11px; margin-top: 2px; color: var(--muted); }
-.disclosure-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--pill); color: var(--fg-2); font-size: 16px; }
-.disclosure-chevron { color: var(--muted); font-size: 16px; transition: transform .14s var(--ease); }
-.disclosure[open] .disclosure-chevron { transform: rotate(180deg); }
+.config-initialization { margin-top: 12px; }
+.initialization-heading { display: flex; align-items: center; padding-right: 12px; cursor: pointer; }
+.initialization-heading > .primary { flex: none; }
+button.initialization-toggle { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 47px; padding: 10px 12px; border-radius: 9px; text-align: left; cursor: pointer; }
+.initialization-toggle strong { font-size: 12px; font-weight: 500; }
+.initialization-chevron { flex: none; color: var(--muted); font-size: 16px; line-height: 1; transition: transform .14s var(--ease); }
+.initialization-toggle[aria-expanded="true"] .initialization-chevron { transform: rotate(180deg); }
 .disclosure-body { padding: 0 14px 14px; border-top: 1px solid var(--line-2); }
 .row { justify-content: space-between; min-height: 44px; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
 .row > div { min-width: 0; }
@@ -242,23 +248,34 @@ footer button { padding: 1px 0; color: var(--accent); font-size: 11px; }
   .store-toolbar { align-items: stretch; }
   .search-box.pm-find { width: 100%; max-width: none; order: 3; margin-left: 0; }
   .skill-grid.pm-grid { grid-template-columns: minmax(0, 1fr); }
-  .disclosure > summary { padding: 11px 12px; }
   .disclosure-body { padding: 0 12px 12px; }
   .row { align-items: flex-start; gap: 10px; }
   .row > button { flex: none; align-self: center; }
   .agent-choices { gap: 8px 12px; }
-  .login-panel { margin: 28px auto; padding: 20px; }
+  .login-features { grid-template-columns: 1fr; gap: 14px; }
+  .login-features > div + div { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
   footer { padding: 0 14px 16px; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
 }
 
-.initialization-heading { padding: 12px 14px; margin-bottom: 0; align-items: center; }
-.initialization-heading .actions { align-items: center; gap: 5px; }
-.initialization-details { margin: 0; border-width: 1px 0 0; border-radius: 0; }
-.initialization-details > summary { display: none; }
-.initialization-toggle { display: grid; place-items: center; width: 27px; height: 27px; padding: 0; color: var(--muted); font-size: 16px; line-height: 1; }
-.initialization-toggle[aria-expanded="true"] { color: var(--fg); }
-.initialization-chevron { display: block; transition: transform .14s var(--ease); }
-.initialization-toggle[aria-expanded="true"] .initialization-chevron { transform: rotate(180deg); }
+#login-setup { width: min(450px, calc(100vw - 28px)); max-height: 92vh; overflow: auto; border-radius: 20px; }
+#login-setup[open] { display: block; outline: none; }
+body:has(#login-setup[open]) footer { visibility: hidden; }
+#login-setup::backdrop { background: color-mix(in srgb, var(--bg) 86%, transparent); }
+.setup-card { padding: clamp(22px, 5vw, 36px); text-align: center; background: radial-gradient(ellipse at 50% 0, var(--accent-soft), transparent 70%), var(--card); }
+.setup-card .brand-icon { width: 56px; height: 56px; }
+.setup-card h1 { margin-top: 12px; font-size: clamp(23px, 4vw, 30px); letter-spacing: -.035em; }
+.setup-subtitle, .setup-note { margin: 8px 0; color: var(--fg-2); }
+.setup-steps { padding: 0; margin: 24px 0; list-style: none; text-align: left; }
+.setup-step { display: flex; gap: 10px; align-items: center; padding: 10px 0; }
+.setup-step + .setup-step { border-top: 1px solid var(--line-2); }
+.setup-step small { margin-left: auto; color: var(--fg-2); }
+.setup-icon { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--muted); background: var(--pill); }
+.setup-step.done .setup-icon { color: var(--green); background: var(--green-soft); }
+.setup-step.failed .setup-icon { color: var(--red); background: var(--red-soft); }
+.setup-step.running .setup-icon { background: var(--accent-soft); border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: setup-spin .9s linear infinite; }
+@keyframes setup-spin { to { transform: rotate(360deg); } }
+.setup-actions { display: flex; justify-content: center; gap: 10px; }
+.setup-actions button.text { height: 40px; padding: 0 28px; border-radius: 10px; font-size: 14px; }

@@ -78,7 +78,7 @@ export function parseZip(bytes) {
     const raw = buffer.subarray(dataStart, dataEnd)
     let content
     try {
-      content = method === 0 ? Buffer.from(raw) : inflateRawSync(raw)
+      content = method === 0 ? Buffer.from(raw) : inflateRawSync(raw, { maxOutputLength: Math.max(1, uncompressedSize) })
     } catch (cause) {
       throw new Error("Invalid skill package", { cause })
     }
@@ -118,7 +118,8 @@ export function createZip(files) {
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(20, 4)
     local.writeUInt16LE(0x0800, 6)
-    local.writeUInt16LE(method, 10)
+    local.writeUInt16LE(method, 8)
+    local.writeUInt16LE(0x0021, 12)
     local.writeUInt32LE(crc, 14)
     local.writeUInt32LE(stored.length, 18)
     local.writeUInt32LE(file.bytes.length, 22)
@@ -128,13 +129,7 @@ export function createZip(files) {
     const central = Buffer.alloc(46)
     central.writeUInt32LE(0x02014b50, 0)
     central.writeUInt16LE(0x031e, 4)
-    central.writeUInt16LE(20, 6)
-    central.writeUInt16LE(0x0800, 8)
-    central.writeUInt16LE(method, 10)
-    central.writeUInt32LE(crc, 16)
-    central.writeUInt32LE(stored.length, 20)
-    central.writeUInt32LE(file.bytes.length, 24)
-    central.writeUInt16LE(name.length, 28)
+    local.copy(central, 6, 4)
     central.writeUInt32LE((0o100644 << 16) >>> 0, 38)
     central.writeUInt32LE(offset, 42)
     centralParts.push(central, name)

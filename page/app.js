@@ -1,6 +1,8 @@
 const token = document.querySelector('meta[name="novaflow-page-token"]').content
 const root = document.getElementById("app")
 const dialog = document.getElementById("detail")
+const setupDialog = document.getElementById("login-setup")
+let setupView = ""
 const storeModel = globalThis.NovaFlowStore
 let state = null, busy = false, loading = false, resourceLoading = false
 let local = null, localError = "", storeError = "", pageError = ""
@@ -73,7 +75,7 @@ function acceptState(value) {
     resourcesFor = ""
     resourcesAt = 0
     local = null
-    localError = storeError = ""
+    loginError = localError = storeError = ""
     shareDraft = null
     category = "all"
     installationFilter = "all"
@@ -123,6 +125,7 @@ async function run(operation, payload = {}, message = "已完成", after, onErro
   } finally {
     busy = false
     render()
+    if (operation === "login" && state?.login?.pending) polling.retry()
   }
 }
 
@@ -173,7 +176,7 @@ function renderHeader() {
     text.append(el("strong", "", session.displayName || "已连接 NovaFlow"), el("small", "muted", [roleLabel(session), ...(storeModel.enterprise(state) && session.company?.displayName ? [session.company.displayName] : [])].join(" · ")))
     account.append(el("span", "connection-dot"), text, button("更换账户", () => {
       const body = el("div")
-      body.append(el("p", "", "更换账户前请先退出当前账户，再粘贴新的连接密钥。"), button("退出并更换账户", () => run("logout", {}, "已退出，请输入新的连接密钥", closeDialog), "primary"))
+      body.append(el("p", "", "退出后可在浏览器选择另一个 NovaFlow 账户。"), button("退出并更换账户", () => run("logout", {}, "已退出", closeDialog), "primary"))
       modal("更换 NovaFlow 账户", body)
     }, "quiet"), button("退出登录", confirmLogout, "quiet"))
     header.append(account)
@@ -192,8 +195,10 @@ function renderSummary() {
     document.querySelector(".store")?.scrollIntoView({ block: "start", behavior: "smooth" })
   }, "local-link")
   delete localLink.dataset.lock
-  enterpriseOnly(localLink)
   detail.append(el("span", "", `${state.accounts?.routeCount || 0} 个可用模型`), localLink, el("span", "summary-time", sync.lastSuccessAt ? `上次同步 ${timeLabel(sync.lastSuccessAt)}` : timeLabel("")))
+  if (state.sync?.status === "ready" && !state.accounts?.keyCount) detail.append(el("span", "", "暂无可用模型分组"))
+  const amount = state.sync?.usage?.[storeModel.enterprise(state) ? "company" : "personal"]?.available
+  if (amount != null) detail.append(el("span", "", `可用余额 ¥${amount}`))
   text.append(detail)
   summary.append(text, button("立即同步", syncNow, "sync-action"))
   root.append(summary)
@@ -203,7 +208,7 @@ function renderSummary() {
 }
 
 function installButton(item) {
-  const status = storeModel.installation(item, state, local), sourceAllowed = state.session.capabilities?.[item.source_kind === "company" ? "company_skills" : "platform_skills"] === true
+  const status = storeModel.installation(item, state, local), sourceAllowed = item.source_kind === "builtin" || item.source_kind === "company" && storeModel.companyVisible(state)
   const label = item.unavailable ? "本机副本" : status.updateAvailable ? "更新" : status.isInstalled ? "已安装" : status.unknown ? "待确认" : status.downloaded ? "重试登记" : "安装"
   const node = button(label, () => installSkill(item), `install-button pm-go pm-act ${status.isInstalled && !status.updateAvailable ? "installed done" : "get"}`)
   if (item.unavailable || status.isInstalled && !status.updateAvailable || status.unknown || !sourceAllowed) {
@@ -252,9 +257,9 @@ function skillCard(item) {
 
 function renderStore() {
   const section = el("section", "store"), heading = el("div", "section-heading"), text = el("div"), actions = el("div", "actions")
-  text.append(el("h2", "", "公司技能商店"), el("p", "", "按公司分类查找技能，按需手动安装或更新。"))
-  actions.append(enterpriseOnly(button(resourceLoading ? "正在刷新…" : "刷新", () => refreshResources(true), "quiet")))
-  actions.append(enterpriseOnly(button("＋ 分享技能", sharePicker, "primary"), canContribute()))
+  text.append(el("h2", "", "技能商店"))
+  actions.append(button(resourceLoading ? "正在刷新…" : "刷新", () => refreshResources(true), "quiet"))
+  if (canContribute()) actions.append(button("＋ 分享技能", () => sharePicker(), "primary"))
   heading.append(text, actions)
   section.append(heading)
   const chips = el("div", "category-chips segs"), results = el("div", "store-results"), categories = storeModel.categories(state)
@@ -274,7 +279,6 @@ function renderStore() {
     }, `category-chip opt ${category === option.id ? "active on" : ""}`)
     node.dataset.category = option.id
     delete node.dataset.lock
-    enterpriseOnly(node)
     node.setAttribute("aria-pressed", String(category === option.id))
     chips.append(node)
   }
@@ -293,7 +297,6 @@ function renderStore() {
       draw()
     }, `opt ${installationFilter === id ? "active on" : ""}`)
     delete node.dataset.lock
-    enterpriseOnly(node)
     node.dataset.filter = id
     node.setAttribute("aria-pressed", String(installationFilter === id))
     filters.append(node)
@@ -303,7 +306,6 @@ function renderStore() {
   search.placeholder = "搜索技能、发布者或关键词"
   search.setAttribute("aria-label", "搜索技能")
   search.value = query
-  enterpriseOnly(search)
   search.oninput = () => { query = search.value; draw() }
   const searchIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg")
   searchIcon.setAttribute("width", "14"); searchIcon.setAttribute("height", "14"); searchIcon.setAttribute("viewBox", "0 0 24 24"); searchIcon.setAttribute("fill", "none"); searchIcon.setAttribute("stroke", "currentColor"); searchIcon.setAttribute("stroke-width", "1.6"); searchIcon.setAttribute("aria-hidden", "true")
@@ -319,15 +321,9 @@ function renderStore() {
   root.append(section)
   function draw() {
     results.replaceChildren()
-    if (!storeModel.companyVisible(state)) {
-      const locked = el("div", "empty enterprise-gate")
-      locked.append(el("div", "empty-icon", "◇"), el("h3", "", "企业用户才可使用"), el("p", "", "开通或加入企业后，即可使用技能商店、本机技能、安装更新和分享功能。账户同步和配置初始化可继续使用。"), button("开通企业账号指引", enterpriseGuide, "primary"))
-      results.append(locked)
-      return
-    }
     const matched = storeModel.filterItems(state, local, { category, installation: installationFilter, query })
     let count = 0
-    for (const [source, label] of [["company", `${state.session.company?.displayName || "公司"}技能`], ["platform", "保留的平台技能副本"]]) {
+    for (const [source, label] of [["builtin", "插件推荐"], ["company", "公司分享"], ["platform", "保留的平台技能副本"]]) {
       const list = matched.filter((item) => item.source_kind === source)
       if (!list.length) continue
       const group = el("section", "skill-group pm-sec"), grid = el("div", "skill-grid pm-grid"), caption = el("div", "group-heading pm-sechead")
@@ -378,7 +374,7 @@ function renderStore() {
 }
 
 async function detail(item) {
-  if (!storeModel.companyVisible(state) || busy || resourceLoading) return
+  if (busy || resourceLoading) return
   const body = el("div", "detail-body")
   body.append(el("p", "muted", "正在读取技能详情…"))
   const version = modal(item.display_name || item.slug, body), key = accountKey
@@ -392,6 +388,7 @@ async function detail(item) {
     files.append(el("h3", "", "技能包文件"))
     for (const file of current?.files || []) files.append(row(file.path, `${file.size} B`))
     body.append(files, el("p", "muted", "安装前校验包完整性，安装过程不执行技能脚本。Agent 关联使用本页已保存的本机偏好。"), installButton(skill))
+    if (item.source_kind === "company" && canContribute() && (skill.is_mine || state.session.role === "company_admin")) body.append(button("发布新版本", () => sharePicker(skill), "secondary"))
   } catch (error) {
     if (dialogVersion === version && accountKey === key) body.replaceChildren(el("p", "inline-error", error.message))
   }
@@ -404,37 +401,38 @@ function field(title, input, hint = "") {
   return label
 }
 
-function renderSync() {
+function renderInitialization() {
   const sync = state.sync || {}, defaults = state.defaults || sync.defaults || {}, box = el("div", "disclosure-body")
   box.append(row("账户同步", `${storeModel.syncLabel(state)} · ${state.accounts?.routeCount || 0} 个可用模型 · ${state.accounts?.keyCount || 0} 个授权 Key`))
   if (sync.errorCode) box.append(row("同步需要处理", sync.errorCode))
-  const defaultsText = defaults.status === "complete" ? "上次初始化已完成，可再次执行" : defaults.status === "partial_failure" ? "上次有未完成项，可重新初始化" : defaults.status === "running" ? "正在初始化" : "等待手动初始化"
-  box.append(row("初始化状态", defaultsText), el("p", "settings-note", "每次点击并确认后，将重新检查 magpie-image 及已接管的 Agent，使用确认时选择的生图模型，更新渠道设为稳定版。已有可用生图选择会优先保留，更新渠道将设为稳定版。账户同步不执行初始化。"))
-  for (const item of defaults.results || []) box.append(row(({ mcp: "生图 MCP", imageGen: "生图模型", updateChannel: "更新渠道" })[item.id] || item.id, item.message || item.status))
-  const section = el("section", "config-initialization"), heading = el("div", "section-heading initialization-heading"), title = el("div")
-  title.append(el("h2", "", "配置初始化"), el("p", "", "手动初始化 Magpie 设置，可重复执行"))
-  heading.append(title)
-  const actions = el("div", "actions"), details = el("details", "disclosure initialization-details"), summary = el("summary", "", "配置初始化详情")
-  summary.hidden = true
-  details.open = initializationExpanded
-  details.addEventListener("toggle", () => { initializationExpanded = details.open })
-  details.append(summary, box)
+  const defaultsText = defaults.status === "complete" ? "上次初始化已完成，可再次执行" : defaults.status === "partial_failure" ? "上次有未完成项，可重新初始化" : defaults.status === "running" ? "正在初始化" : "尚未初始化"
+  box.append(row("初始化状态", defaultsText))
+  for (const item of defaults.results || []) {
+    const label = { mcp: "生图 MCP", imageGen: "生图模型" }[item.id]
+    if (label) box.append(row(label, item.message || item.status))
+  }
+  const section = el("section", "config-initialization"), heading = el("div", "initialization-heading")
+  box.id = "initialization-details"
   const action = button("初始化配置", confirmInitialization, "primary")
-  const toggle = button("", () => {
-    details.open = !details.open
-    initializationExpanded = details.open
-    const label = details.open ? "收起初始化详情" : "展开初始化详情"
-    toggle.title = label
-    toggle.setAttribute("aria-label", label)
-    toggle.setAttribute("aria-expanded", String(details.open))
-  }, "initialization-toggle")
-  toggle.append(el("span", "initialization-chevron", "⌄"))
-  toggle.title = initializationExpanded ? "收起初始化详情" : "展开初始化详情"
-  toggle.setAttribute("aria-label", toggle.title)
-  toggle.setAttribute("aria-expanded", String(initializationExpanded))
-  actions.append(action, toggle)
-  heading.append(actions)
-  section.append(heading, details)
+  const toggle = el("button", "initialization-toggle")
+  const chevron = el("span", "initialization-chevron", "⌄")
+  chevron.setAttribute("aria-hidden", "true")
+  toggle.type = "button"
+  toggle.id = "initialization-toggle"
+  toggle.setAttribute("aria-controls", box.id)
+  toggle.append(el("strong", "", "配置初始化"), chevron)
+  const updateExpanded = () => {
+    box.hidden = !initializationExpanded
+    toggle.setAttribute("aria-expanded", String(initializationExpanded))
+  }
+  toggle.onclick = () => {
+    initializationExpanded = !initializationExpanded
+    updateExpanded()
+  }
+  heading.onclick = event => { if (event.target === heading) toggle.onclick() }
+  updateExpanded()
+  heading.append(toggle, action)
+  section.append(heading, box)
   root.append(section)
 }
 
@@ -457,7 +455,7 @@ async function confirmInitialization() {
       confirm.disabled = !select.value || busy || resourceLoading
     }
     select.onchange = update
-    body.replaceChildren(el("p", "", "将安装 magpie-image 并关联已接管的 Agent，使用下方生图模型，更新渠道设为稳定版。每次确认均重新执行；MCP 关联会修改对应 Agent 配置，正在使用的 Agent 可能需要重新连接。"), field("生图模型", select))
+    body.replaceChildren(el("p", "", "每次确认均重新执行，应用所选生图模型，并将 magpie-image 关联到已接管的 Agent。正在使用的 Agent 可能需要重新连接。"), field("生图模型", select))
     if (options.catalogUnavailable) body.append(el("p", "muted", "部分供应商的模型暂时无法读取，请刷新模型后重试。"))
     if (options.currentImageModelMissing) body.append(el("p", "muted", "原生图设置暂不可用，请选择一个已获取的模型。"))
     if (!options.imageModels?.length) body.append(el("p", "inline-error", "暂无可用生图模型，请关闭弹窗并点击立即同步。"))
@@ -472,7 +470,7 @@ function canContribute() {
   return storeModel.enterprise(state) && state?.session?.capabilities?.contribute_skills === true
 }
 
-function shareImportGuide() {
+function shareImportGuide(target) {
   const guide = el("section", "share-import-guide")
   guide.append(el("p", "", "只有已添加到 Magpie 资料库（资源库）的技能才可以分享。仅安装在 Agent 中、尚未导入资料库的技能不会出现在下方列表。"), el("h3", "", "如何导入技能"))
   const steps = el("ol", "login-steps")
@@ -482,16 +480,16 @@ function shareImportGuide() {
     el("li", "", "本机文件夹：在顶部输入技能文件夹路径，点击「查找技能」，勾选后确认添加。文件夹内必须包含 SKILL.md；ZIP 请先解压。"),
     el("li", "", "导入完成后回到此处，点击「刷新技能列表」，再选择「预览并分享」。"),
   )
-  guide.append(steps, button("刷新技能列表", sharePicker, "secondary"))
+  guide.append(steps, button("刷新技能列表", () => sharePicker(target), "secondary"))
   return guide
 }
 
-async function sharePicker() {
+async function sharePicker(target = null) {
   if (!canContribute() || busy || resourceLoading) return
   busy = true
   lockControls()
   const body = el("div", "share-list"), key = accountKey
-  const guide = shareImportGuide()
+  const guide = shareImportGuide(target)
   body.append(guide, el("p", "muted", "正在读取 Magpie 本机资源库…"))
   const version = modal("分享本机技能", body)
   await readLocal()
@@ -501,11 +499,11 @@ async function sharePicker() {
   body.replaceChildren(guide)
   if (localError) { body.append(el("p", "inline-error", localError)); return }
   body.append(el("p", "muted", "从已登记技能中选择，确认包文件后再分享到当前公司。"))
-  for (const skill of local || []) body.append(row(skill.name, skill.agents.length ? `Agent：${skill.agents.join("、")}` : "尚未关联 Agent", button("预览并分享", () => share(skill), "secondary")))
+  for (const skill of local || []) body.append(row(skill.name, skill.agents.length ? `Agent：${skill.agents.join("、")}` : "尚未关联 Agent", button("预览并分享", () => share(skill, target), "secondary")))
   if (!local?.length) body.append(el("p", "empty", "资料库中暂无可分享的技能，请按上方指引导入后刷新。"))
 }
 
-async function share(skill) {
+async function share(skill, target = null) {
   if (!canContribute() || busy || resourceLoading) return
   busy = true
   lockControls()
@@ -515,9 +513,10 @@ async function share(skill) {
   try {
     const preview = await command("preview-skill", { sourceName: skill.name })
     if (accountKey !== key || dialogVersion !== version || !dialog.open) return
-    if (!shareDraft || shareDraft.sourceName !== skill.name) {
-      shareDraft = { category_id: "", sourceName: skill.name, display_name: skill.name, description: preview.description || skill.description || "", idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }
+    if (!shareDraft || shareDraft.sourceName !== skill.name || shareDraft.updateSkillId !== target?.skill_id || shareDraft.previewHash !== preview.packageHash || shareDraft.expectedVersion !== target?.current_version) {
+      shareDraft = { category_id: target?.category_id || "", sourceName: skill.name, display_name: target?.display_name || skill.name, description: target?.description || preview.description || skill.description || "", idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }
     }
+    Object.assign(shareDraft, { previewHash: preview.packageHash, updateSkillId: target?.skill_id, expectedVersion: target?.current_version })
     const form = el("form", "share-form")
     form.onsubmit = (event) => event.preventDefault()
     form.append(el("p", "settings-note", `分享到：${state.session.company?.displayName || "当前公司"}。请确认用途说明及将分享的文件。`))
@@ -548,7 +547,7 @@ async function share(skill) {
     const error = el("p", "inline-error")
     error.hidden = true
     error.setAttribute("role", "alert")
-    form.append(error, button("确认分享到公司", async () => {
+    form.append(error, button(target ? `确认更新「${target.display_name}」v${target.current_version}` : "确认分享到公司", async () => {
       if (busy || !form.reportValidity()) return
       error.textContent = ""
       error.hidden = true
@@ -569,64 +568,122 @@ async function share(skill) {
 function confirmLogout() {
   if (busy || resourceLoading) return
   const body = el("div")
-  body.append(el("p", "", "退出后将清除本机登录并移除本插件同步的供应商连接。平台连接密钥仍可再次使用。"), button("确认退出", () => run("logout", {}, "已退出 NovaFlow", closeDialog), "primary"))
+  body.append(el("p", "", "退出会撤销此次授权，并清理本插件管理的模型连接。"), button("确认退出", () => run("logout", {}, "已退出 NovaFlow", closeDialog), "primary"))
   modal("退出 NovaFlow", body)
 }
 
 function renderLogin() {
-  const box = el("section", "login-panel"), steps = el("ol", "login-steps"), form = el("form", "share-form")
-  box.append(el("h2", "", "连接 NovaFlow"), el("p", "", "登录后自动同步各分组供应商与模型，无需在供应商页面添加账户。"))
-  steps.append(el("li", "", "在 NovaFlow 官网个人资料页生成连接密钥。"), el("li", "", "将当前连接密钥粘贴到下方，点击连接。"))
-  const label = el("label", "", "NovaFlow 插件连接密钥"), input = el("input", "")
-  input.id = "connection-key"
-  input.type = "password"
-  input.required = true
-  input.maxLength = 512
-  input.autocomplete = "off"
-  input.placeholder = "粘贴以 nfpc_ 开头的连接密钥"
-  input.dataset.lock = "true"
-  label.htmlFor = input.id
-  // Magpie's allow-scripts sandbox blocks native form submission before its
-  // submit event. Send typed commands from explicit click/keyboard handlers.
-  const connect = async () => {
-    if (busy || resourceLoading || !form.reportValidity()) return
-    const key = input.value.trim()
-    input.value = ""
-    loginError = ""
-    await run("login", { connection_key: key }, "账户已连接，正在同步各分组模型", undefined, error => { loginError = error.message })
+  const box = el("section", "login-panel")
+  const hero = el("div", "login-hero"), mark = el("img", "brand-icon"), pending = state.login?.pending
+  mark.src = "logo.png"
+  mark.alt = ""
+  hero.append(mark, el("h1", "", pending ? "等待浏览器确认" : "在 Magpie 中使用 NovaFlow"),
+    el("p", "login-lead", pending ? "请在系统浏览器完成授权，此页会自动更新。" : "连接你的 NovaFlow 账户，在 Magpie 中使用已授权的模型和技能。"))
+  if (pending) {
+    const cancel = button("取消登录", () => run("cancel-login", {}, null), "secondary login-action")
+    cancel.id = "cancel-login"
+    hero.append(cancel)
+    if (state.login.url) {
+      const address = el("input")
+      address.id = "login-address"
+      address.readOnly = true
+      address.value = state.login.url
+      address.onclick = () => address.select()
+      hero.append(field("浏览器未打开？复制链接到本机浏览器", address))
+    }
+  } else {
+    const connect = button("登录 NovaFlow", () => { loginError = ""; return run("login", {}, null, null, error => { loginError = error.message }) }, "primary login-action")
+    connect.id = "login-action"
+    hero.append(connect)
   }
-  const submit = button(busy ? "正在连接…" : "连接 NovaFlow", connect, "primary")
-  form.addEventListener("submit", event => event.preventDefault())
-  input.addEventListener("keydown", event => {
-    if (event.key !== "Enter" || event.isComposing) return
-    event.preventDefault()
-    if (!event.repeat) return connect()
-  })
-  form.append(label, input)
-  if (loginError) {
-    const error = el("p", "inline-error", loginError)
-    error.setAttribute("role", "alert")
-    form.append(error)
+  const error = state.login?.error || loginError || pageError
+  if (error) {
+    const alert = el("p", "inline-error", error)
+    alert.setAttribute("role", "alert")
+    hero.append(alert)
+    if (pageError) hero.append(button("重新连接", retryConnection))
   }
-  form.append(submit)
-  box.append(steps, form)
+  const features = el("dl", "login-features")
+  for (const [title, description] of [
+    ["模型同步", "自动添加账户有权使用的模型分组。"],
+    ["技能资料库", "安装内置技能，企业成员还可分享团队技能。"],
+    ["配置初始化", "登录后自动配置生图模型和 Magpie 生图工具。"],
+  ]) {
+    const feature = el("div")
+    feature.append(el("dt", "", title), el("dd", "", description))
+    features.append(feature)
+  }
+  box.append(hero, features)
   root.append(box)
 }
 
+function renderLoginSetup(setup) {
+  const { stage, id } = setup
+  const failed = stage === "sync_error" || stage === "config_error"
+  const settled = failed || stage === "done"
+  const imageNote = state.defaults?.results?.find(item => item.id === "imageGen" && item.status === "skipped")?.message
+  let detail = ""
+  if (stage === "config" && state.defaults?.status === "running") detail = state.defaults.fields?.includes("mcp") ? "正在设置生图模型…" : "正在关联 Magpie 生图工具…"
+  if (stage === "config_error") detail = state.defaults?.results?.filter(item => item.status === "failed").map(item => item.message).join(" · ")
+  if (stage === "sync_error") detail = state.accounts?.native?.failures?.[0]?.message || state.sync?.errorCode || "账户数据未完全同步，请检查网络后重试。"
+  const view = JSON.stringify([id, stage, busy, pageError, imageNote, detail])
+  if (!setupDialog.open || setupView !== view) {
+    const card = el("div", "setup-card"), mark = el("img", "brand-icon")
+    mark.src = "logo.png"
+    mark.alt = ""
+    const title = el("h1", "", failed ? "部分设置需要处理" : settled ? "同步完成" : "正在准备 NovaFlow")
+    title.id = "setup-title"
+    title.setAttribute("aria-live", "polite")
+    const subtitle = el("p", "setup-subtitle", failed ? "可以重试，或进入插件查看详情。" : settled ? "现在可以开始使用你的工作区。" : "正在同步账户数据并配置 Magpie。")
+    const steps = el("ol", "setup-steps")
+    const syncState = stage === "sync" ? "running" : stage === "sync_error" ? "failed" : "done"
+    const configState = { sync: "pending", sync_error: "pending", config: "running", config_error: "failed", done: "done" }[stage]
+    const labels = { done: "已完成", running: "进行中", pending: "待处理", failed: "未完成" }
+    for (const [name, status] of [["连接 NovaFlow 账户", "done"], ["同步模型与技能", syncState], ["初始化 Magpie 配置", configState]]) {
+      const step = el("li", `setup-step ${status}`), icon = el("span", "setup-icon", status === "done" ? "✓" : status === "failed" ? "!" : "")
+      icon.setAttribute("aria-hidden", "true")
+      step.append(icon, el("strong", "", name), el("small", "", labels[status]))
+      steps.append(step)
+    }
+    card.append(mark, title, subtitle, steps)
+    if (detail) card.append(el("p", failed ? "inline-error" : "setup-note", detail))
+    if (settled && imageNote && stage !== "sync_error") card.append(el("p", "setup-note", imageNote))
+    if (pageError) card.append(el("p", "inline-error", pageError), button("重新连接", retryConnection))
+    const actions = el("div", "setup-actions")
+    const showError = error => { pageError = error.message }
+    if (failed) actions.append(button("重试", () => run("retry-setup", { id }, null, null, showError), "secondary"))
+    const finish = button(failed ? "进入插件" : "完成", async () => {
+      if (await run("finish-setup", { id }, null, null, showError)) await refreshResources(true, false)
+    }, "primary")
+    finish.dataset.unavailable = String(!settled)
+    finish.disabled = !settled || busy
+    actions.append(finish)
+    card.append(actions)
+    setupDialog.replaceChildren(card)
+    setupView = view
+  }
+  if (!setupDialog.open) setupDialog.showModal()
+}
+
 function render() {
-  const loginDraft = document.getElementById("connection-key")?.value || ""
   const active = document.activeElement, focusId = root.contains(active) ? active.id : ""
   let selection = null
   if (focusId && ["INPUT", "TEXTAREA"].includes(active.tagName)) { try { selection = [active.selectionStart, active.selectionEnd] } catch {} }
+  if (state?.session?.status === "authenticated" && state.session.setup) {
+    root.replaceChildren()
+    renderLoginSetup(state.session.setup)
+    lockControls()
+    return
+  }
+  if (setupDialog.open) { setupDialog.close(); setupView = "" }
   root.replaceChildren()
   if (!state) { root.append(el("p", "empty", "正在连接 NovaFlow…")); return }
-  renderHeader()
-  if (state.session?.status !== "authenticated") {
-    renderLogin()
-    const input = document.getElementById("connection-key")
-    if (input && !busy) input.value = loginDraft
-  }
-  else { renderSummary(); renderStore(); renderSync() }
+  if (state.session?.status === "authenticated") {
+    renderHeader()
+    renderSummary()
+    renderStore()
+    renderInitialization()
+  } else renderLogin()
   lockControls()
   const restored = focusId && document.getElementById(focusId)
   if (restored) {
@@ -636,7 +693,7 @@ function render() {
 }
 
 async function refreshResources(includeStore = false, showToast = true) {
-  if (busy || resourceLoading || !storeModel.companyVisible(state)) return
+  if (state?.session?.status !== "authenticated" || state.session.setup || busy || resourceLoading) return
   resourceLoading = true
   const key = accountKey, version = revision
   render()
@@ -674,14 +731,15 @@ async function load(signal) {
     pageError = ""
     render()
   } finally { loading = false; lockControls() }
-  if (!signal?.aborted && storeModel.companyVisible(state) && version === revision && (resourcesFor !== accountKey || Date.now() - resourcesAt > 5 * 60_000)) {
+  if (!signal?.aborted && version === revision && (resourcesFor !== accountKey || Date.now() - resourcesAt > 5 * 60_000)) {
     void refreshResources(resourcesFor !== accountKey, false)
   }
 }
 
 const polling = globalThis.createNovaFlowStatePolling({
   read: load,
-  active: () => !document.hidden && globalThis.NovaFlowHost?.visible !== false && navigator.onLine !== false,
+  interval: () => state?.login?.pending || state?.session?.setup ? 1000 : 15_000,
+  active: () => !document.hidden && globalThis.NovaFlowHost?.visible !== false,
   onError(error) {
     if (!busy && !resourceLoading && (error.code === "PAGE_REQUEST_TIMEOUT" || error.code === "PAGE_RESPONSE_INVALID" || error instanceof TypeError) && globalThis.NovaFlowConnection?.recover({ onStalled: recoveryStalled })) {
       polling.stop()
@@ -704,7 +762,7 @@ function retryConnection() {
   else polling.retry()
 }
 function resumeConnection() {
-  if (document.hidden || globalThis.NovaFlowHost?.visible === false || navigator.onLine === false) {
+  if (document.hidden || globalThis.NovaFlowHost?.visible === false) {
     polling.stop()
     if (!document.hidden && navigator.onLine === false) {
       pageError = "当前处于离线状态，恢复联网后将重新连接"
@@ -726,6 +784,10 @@ function onDialogBackdrop(event) {
   return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom
 }
 
+document.addEventListener("keydown", event => {
+  if (setupDialog.open && event.key === "Escape") event.preventDefault()
+})
+setupDialog.addEventListener("cancel", event => event.preventDefault())
 dialog.addEventListener("pointerdown", event => { backdropPressed = event.button === 0 && onDialogBackdrop(event) })
 dialog.addEventListener("pointercancel", () => { backdropPressed = false })
 dialog.addEventListener("click", event => {

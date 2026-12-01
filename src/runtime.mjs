@@ -85,7 +85,7 @@ async function initializeRuntime(input, options = {}) {
   }
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
   const nativeProviders = new NativeProviderSync({
-    directory: input.directory, config, host, accounts, session,
+    directory: input.directory, config, host, accounts, session, api,
     icon: pkg.magpie?.icon || "",
     store: new JsonStore(`${dataDir}/native-providers.json`, { entries: {} }),
   })
@@ -207,6 +207,7 @@ async function initializeRuntime(input, options = {}) {
       return starting
     },
     async stop() {
+      control.stop()
       stopped = true
       clearTimeout(retryTimer)
       sync.stop()
@@ -263,10 +264,16 @@ async function initializeRuntime(input, options = {}) {
     const legacyEntryRemoved = await nativeProviders.retireLegacyEntry()
     // Resume the current account before optional legacy auth cleanup, which
     // may depend on a host bridge that is not answering.
-    if (session.internalAuth()) {
+    if (session.internalAuth()?.access?.startsWith("nfpc_")) {
+      accounts.disposeOwnedOnly()
+      sync.resetSession()
+      session.state.status = "reauthorize"
+      session.state.access = session.state.refresh = ""
+      session.persist()
+    } else if (session.internalAuth()) {
       await nativeProviders.clearForeign()
       if (!stopped) sync.start()
-    } else if (Object.keys(nativeProviders.store.read().entries || {}).length) {
+    } else if (session.projection().status !== "reauthorize" && Object.keys(nativeProviders.store.read().entries || {}).length) {
       await nativeProviders.clear()
     }
     const migrationStore = new JsonStore(`${dataDir}/page-login-migration.json`, {})

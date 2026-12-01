@@ -11,7 +11,7 @@ const balanceFingerprint = value => stableId(...BALANCE_FIELDS.map(field => valu
 
 function accountBalance(config, identity, session) {
   const access = session.internalAuth?.()?.access
-  if (!access || !["personal", "enterprise"].includes(identity.accountMode)) return null
+  if (!access || access.startsWith("nfds_") || !["personal", "enterprise"].includes(identity.accountMode)) return null
   return {
     balanceURL: config.origin + config.apiPrefix + "/usage",
     balancePath: "¥data." + (identity.accountMode === "enterprise" ? "company" : "personal") + ".available",
@@ -75,8 +75,8 @@ function connectionFor(config, row) {
 // The ledger proves ownership by connection fingerprint, never by name alone.
 // Native model caches are read only for the page and explicit initialization.
 export class NativeProviderSync {
-  constructor({ directory, config, host, accounts, session, store, icon = "" }) {
-    Object.assign(this, { directory, config, host, accounts, session, store, icon })
+  constructor({ directory, config, host, accounts, session, store, api, icon = "" }) {
+    Object.assign(this, { directory, config, host, accounts, session, store, api, icon })
     this.path = join(directory, "providers.json")
     this.lockPath = join(directory, ".novaflow-providers.lock")
     this.tail = Promise.resolve()
@@ -182,6 +182,9 @@ export class NativeProviderSync {
         // empty fields absent so the next poll does not rewrite the config.
         const updates = Object.fromEntries(Object.entries(connection).filter(([field, value]) => value !== "" || Object.hasOwn(current, field)))
         const next = { ...current, ...updates, name: current.name === owned.name ? wanted.name : current.name }
+        if (!balance && owned.balanceFingerprints?.includes(balanceFingerprint(current))) {
+          for (const field of BALANCE_FIELDS) delete next[field]
+        }
         // Add or update only untouched balance settings. Custom balance queries
         // must never receive a newly synchronized connection credential.
         const managesBalance = balance && (!BALANCE_FIELDS.some(field => current[field])
@@ -204,7 +207,8 @@ export class NativeProviderSync {
         }
         if (needsIcon) iconQueue.push(current.id)
         if (JSON.stringify(current) !== JSON.stringify(next)) changed = true
-        if (!current.off && (refresh || nextEntries[current.id].pendingRefresh || owned.catalogMetadataVersion !== 1)) queue.push(current.id)
+        const emptyCheckDue = owned.emptyCatalogAt && Date.now() - owned.emptyCatalogAt >= this.config.retryMaxMs
+        if (!current.off && (refresh || emptyCheckDue || nextEntries[current.id].pendingRefresh || owned.catalogMetadataVersion !== 1)) queue.push(current.id)
       }
       for (const [id, wanted] of remaining) {
         const { keyId, groupName, balance, ...connection } = wanted
@@ -264,33 +268,47 @@ export class NativeProviderSync {
     for (const id of targets.queue) {
       this.session.assertOwnership(owner)
       signal?.throwIfAborted()
+      const provider = targets.providers.find(item => item.id === id)
+      let refreshed = false, emptyCatalogAt = 0
       try {
-        await this.host.refreshProvider(id, signal)
-        this.session.assertOwnership(owner)
-        const unlock = await this.lock(signal)
         try {
+          await this.host.refreshProvider(id, signal)
+        } catch (error) {
           this.session.assertOwnership(owner)
-          const ledger = this.store.read(), entry = ledger.entries?.[id]
-          if (entry && entry.fingerprints.includes(fingerprint(targets.providers.find(item => item.id === id)))) {
-            entry.pendingRefresh = false
-            entry.catalogMetadataVersion = 1
-            this.store.write(ledger)
-          }
-        } finally { unlock() }
-      } catch (error) {
+          signal?.throwIfAborted()
+          if (error.code !== "PLUGIN_NATIVE_EMPTY_LIST" || error.listURL !== this.config.origin + "/v1/models"
+            || !await this.api.confirmEmptyModelList(provider.key, signal)) throw error
+          emptyCatalogAt = Date.now()
+        }
+        refreshed = true
+      } catch {
         this.session.assertOwnership(owner)
         signal?.throwIfAborted()
-        pending.failures.push({ id, code: "PLUGIN_NATIVE_REFRESH_FAILED", message: "模型获取未完成，请点击立即同步重试，或在 Magpie 供应商页面重新获取模型" })
+        pending.failures.push({ id, code: "PLUGIN_NATIVE_REFRESH_FAILED", message: `「${targets.entries[id].groupName}」分组的模型获取未完成，请点击立即同步重试` })
       }
+      const unlock = await this.lock(signal)
+      try {
+        this.session.assertOwnership(owner)
+        const ledger = this.store.read(), entry = ledger.entries?.[id]
+        if (entry && entry.fingerprints.includes(fingerprint(provider))) {
+          entry.pendingRefresh = !refreshed
+          if (refreshed) {
+            entry.catalogMetadataVersion = 1
+            entry.emptyCatalogAt = emptyCatalogAt
+            targets.entries[id].emptyCatalogAt = emptyCatalogAt
+          }
+          this.store.write(ledger)
+        }
+      } finally { unlock() }
     }
     this.session.assertOwnership(owner)
     for (const [id, entry] of Object.entries(targets.entries)) {
       if (!desiredForCurrent(entry, this.accounts, clear)) continue
       try {
-        const catalog = await this.host.readProviderCatalog(id)
+        const catalog = entry.emptyCatalogAt ? { models: [] } : await this.host.readProviderCatalog(id)
         this.session.assertOwnership(owner)
         const provider = targets.providers.find(item => item.id === id)
-        pending.providers.push({ id, keyId: entry.keyId, groupName: entry.groupName, name: provider?.name || entry.name, off: provider?.off === true, modelCount: catalog.models.length, models: catalog.models })
+        pending.providers.push({ id, keyId: entry.keyId, groupName: entry.groupName, name: provider?.name || entry.name, off: provider?.off === true, modelCount: catalog.models.length, models: catalog.models, ...(entry.emptyCatalogAt ? { emptyCatalog: true } : {}) })
       } catch {
         pending.failures.push({ id, code: "PLUGIN_NATIVE_CATALOG_UNAVAILABLE", message: "暂时无法读取模型列表，请点击立即同步重试" })
       }

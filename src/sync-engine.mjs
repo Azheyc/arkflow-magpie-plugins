@@ -167,15 +167,42 @@ export class SyncEngine {
   async syncNow(reason = "manual") {
     if (this.running) return this.running
     if (this.stopped && reason === "poll") return this.state
-    this.running = this.runOnce(reason).finally(() => {
+    const setup = this.session.projection().setup
+    this.running = this.runOnce(reason).then(async result => {
+      if (setup && ["sync", "config"].includes(setup.stage)) await this.finishLoginSetup(setup, result)
+      return result
+    }).finally(() => {
       this.running = null
       if (this.restartPending && !this.stopped) {
         this.restartPending = false
         clearTimeout(this.timer)
         void this.syncNow("session")
-      }
+      } else if (!this.stopped) this.schedule()
     })
     return this.running
+  }
+
+  async finishLoginSetup(setup, sync) {
+    const signal = this.controller?.signal
+    if (!signal || signal.aborted) return
+    const transition = (from, to) => this.session.setSetupStage(setup.id, from, to, { worker: true })
+    if (sync.status !== "ready") {
+      transition(setup.stage, "sync_error")
+      return
+    }
+    if (!transition(setup.stage, "config")) return
+    const assertCurrent = () => {
+      signal.throwIfAborted()
+      const current = this.session.projection().setup
+      if (current?.id !== setup.id || current.stage !== "config") throw new Error("登录状态已变化")
+    }
+    try {
+      const result = await this.defaults.run({ automatic: true, assertCurrent })
+      assertCurrent()
+      transition("config", result.status === "complete" ? "done" : "config_error")
+    } catch {
+      if (!signal.aborted) transition("config", "config_error")
+    }
   }
 
   async runOnce(reason) {
@@ -222,8 +249,9 @@ export class SyncEngine {
       try {
         if (companySkills) await this.skills.refreshStore(signal)
       } catch (error) {
-        if (this.isFatal(error)) throw error
+        if (this.isFatal(error) && error.status !== 403) throw error
         storeFailure = error
+        this.state.errorCode = error.code || "SKILLS_FAILED"
       }
       if (generation !== this.session.generation || signal.aborted) throw Object.assign(new Error("Stale sync response"), { code: "SYNC_STALE_RESPONSE" })
       if (unchanged) {
@@ -276,8 +304,6 @@ export class SyncEngine {
       components.skills = !companySkills ? "unknown" : storeFailure ? "failed" : "success"
       if (storeFailure) failures.push({ name: "skills", status: "failed", code: storeFailure.code || "SKILLS_FAILED" })
 
-      // Host initialization is only triggered by the page command, never sync.
-
       this.configPayload = config ? { payload: config.payload ?? config, revision: String(config.revision ?? config.payload?.revision ?? "") } : null
       this.state.revision = String(snapshot.revision)
       this.state.appliedRevision = String(snapshot.revision)
@@ -311,9 +337,6 @@ export class SyncEngine {
       this.saveState()
       this.report("sync.failed", { code: this.state.errorCode, status: error.status ?? 0, stale: this.state.stale, reason, message: String(error?.message ?? "") })
       return this.projection()
-    } finally {
-      if (this.running === null && !this.stopped) this.schedule()
-      else if (!this.stopped) this.schedule()
     }
   }
 

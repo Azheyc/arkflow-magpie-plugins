@@ -174,8 +174,16 @@ export class MagpieHostAdapter {
   }
 
   async openEnterpriseGuide() {
+    await this.openBrowser(PRODUCTION_ORIGIN + "/profile")
+  }
+
+  async openAuthorization(target) {
+    if (!target.startsWith(PRODUCTION_ORIGIN + "/desktop/authorize?request=") || !/^nfda_[\w-]{43}$/.test(target.slice((PRODUCTION_ORIGIN + "/desktop/authorize?request=").length))) throw new Error("Invalid NovaFlow authorization URL")
+    await this.openBrowser(target)
+  }
+
+  async openBrowser(target) {
     const command = this.platform === "darwin" ? "/usr/bin/open" : this.platform === "win32" ? "rundll32.exe" : "xdg-open"
-    const target = PRODUCTION_ORIGIN + "/profile"
     const args = this.platform === "win32" ? ["url.dll,FileProtocolHandler", target] : [target]
     await runChild(this.execImpl, command, args, { env: this.env, timeout: 5_000 })
   }
@@ -184,7 +192,15 @@ export class MagpieHostAdapter {
     if (!/^novaflow-key-[a-f0-9]{20}$/.test(id)) throw new Error("Invalid managed provider identifier")
     if (!this.available) await this.initialize()
     if (!this.available) throw new Error("Magpie CLI is unavailable")
-    await this.run(["provider", "refresh", id], { timeout: 45_000, signal })
+    try {
+      await this.run(["provider", "refresh", id], { timeout: 45_000, signal })
+    } catch (error) {
+      const empty = /^magpie: no model list: (https?:\/\/[^\s;]+): no models listed(?: — type its model ids in by hand, or give the URL its list is at)?$/m.exec(String(error.stderr || "").trim())
+      if (error.code === 1 && empty) {
+        throw Object.assign(new Error("Magpie returned no models"), { code: "PLUGIN_NATIVE_EMPTY_LIST", listURL: empty[1] })
+      }
+      throw error
+    }
   }
 
   async syncProviderIcon(id, signal) {
@@ -369,7 +385,16 @@ export class MagpieHostAdapter {
     return { files: found, excluded }
   }
 
-  async registerSkill({ name, sourceDir, agents = [], packageFiles = [], manifestHash = "", replaceExisting = false }) {
+  async registeredHash(name) {
+    if (!ALIAS_RE.test(name)) throw new Error("Invalid skill name")
+    const view = await this.library()
+    if (!view.skills.some(item => item.name === name)) return null
+    const path = join(await this.ensureLibraryDirectory(view.libraryDir), "skills", name)
+    if (!(await lstat(path)).isDirectory()) throw new Error("资料库技能目录已变化")
+    return hashPackageFiles(await packageFilesFromDirectory(path))
+  }
+
+  async registerSkill({ name, sourceDir, agents = [], packageFiles = [], manifestHash = "", replaceExisting = false, previousHash, check = () => {} }) {
     if (!ALIAS_RE.test(name)) throw new Error("Invalid managed skill alias")
     const targetAgents = normalizeAgentList(agents)
     await mkdir(this.sharedSkillsDir, { recursive: true, mode: 0o700 })
@@ -413,8 +438,11 @@ export class MagpieHostAdapter {
         }
       }
       phase = "stage"
+      check()
       try {
         await stat(destination)
+        if (previousHash && await hashPackageFiles(await packageFilesFromDirectory(destination)) !== previousHash) throw new Error("技能有本地修改，已保留")
+        check()
         previous = destination + `.novaflow-previous-${this.now().toISOString().replace(/[:.]/g, "-")}`
         await rename(destination, previous)
       } catch (error) {

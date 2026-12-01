@@ -18,8 +18,8 @@ globalThis.NovaFlowStore = (() => {
   }
 
   function items(state) {
-    if (!companyVisible(state)) return []
-    return list(state?.skills?.store?.company).filter((item) => !item.status || item.status === "published").map((item) => ({ ...item, source_kind: "company" }))
+    const company = companyVisible(state) ? list(state?.skills?.store?.company) : []
+    return [...list(state?.bundledSkills), ...company.filter((item) => !item.status || item.status === "published").map((item) => ({ ...item, source_kind: "company" }))]
   }
 
   function retainedItems(state) {
@@ -85,7 +85,6 @@ globalThis.NovaFlowStore = (() => {
   }
 
   function otherLocalSkills(state, local, query = "") {
-    if (!companyVisible(state)) return []
     const registered = new Set([...items(state), ...retainedItems(state)].map((item) => installation(item, state, local)).filter((value) => value.isInstalled).map((value) => value.entry.alias))
     const search = text(query).trim().toLocaleLowerCase()
     return list(local).filter((item) => !registered.has(item.name) && [item.name, ...list(item.agents)].join(" ").toLocaleLowerCase().includes(search))

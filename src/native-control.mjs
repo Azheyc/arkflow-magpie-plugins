@@ -1,7 +1,11 @@
-import { connectionCredentials } from "./native-auth.mjs"
+import { browserLogin } from "./native-auth.mjs"
+import { bundledSkills, bundledPackage } from "./bundled-skills.mjs"
 
 const OPERATIONS = new Set([
   "login",
+  "cancel-login",
+  "finish-setup",
+  "retry-setup",
   "initialize",
   "initialization-options",
   "status",
@@ -44,7 +48,7 @@ export function createNativeControl({
   diagnostics = {},
   hostVersion = config.hostMinVersion,
 }) {
-  let signingIn = false
+  const login = browserLogin({ api, config, session, host })
 
   function state() {
     const identity = session.projection()
@@ -52,8 +56,8 @@ export function createNativeControl({
     if (identity.accountMode !== "enterprise" || !identity.capabilities?.company_skills) {
       skillState.catalog = []
       skillState.store = null
-      skillState.entries = []
-      skillState.count = 0
+      skillState.entries = (skillState.entries || []).filter(entry => entry.sourceKind === "builtin")
+      skillState.count = skillState.entries.length
     }
     return {
       schema_version: 1,
@@ -66,9 +70,11 @@ export function createNativeControl({
         diagnostics: { ...diagnostics },
       },
       session: session.projection(),
+      login: login.state(),
       sync: { ...sync.projection(), skills: skillState },
       accounts: accounts.projection(),
       skills: skillState,
+      bundledSkills,
       defaults: defaults.status(),
       preferences: {},
       hostLibrary: {
@@ -88,26 +94,31 @@ export function createNativeControl({
     }
     if (auth) await session.activateAuth(auth)
     switch (operation) {
-      case "login": {
-        if (signingIn) throw Object.assign(new Error("正在连接 NovaFlow，请稍候"), { code: "PLUGIN_LOGIN_BUSY", status: 409 })
-        signingIn = true
-        try {
-          const credentials = connectionCredentials(payload.connection_key)
-          const owner = session.ownership()
-          await session.acceptLogin(credentials, { owner })
-          // Keep login within the page request budget; native discovery continues
-          // in the runtime and the page polls its redacted progress.
-          void sync.syncNow("login").catch(() => {})
-          return state()
-        } catch (error) {
-          if (error.status === 401 || error.status === 403) {
-            throw Object.assign(new Error("连接密钥无效、已过期或已撤销，请从当前 NovaFlow 平台复制最新密钥"), { code: "PLUGIN_CONNECTION_KEY_INVALID", status: 401 })
-          }
-          throw error
-        } finally { signingIn = false }
-      }
+      case "login":
+        if (Object.keys(payload).length) throw Object.assign(new Error("请使用浏览器登录 NovaFlow"), { code: "PLUGIN_BROWSER_LOGIN_REQUIRED", status: 400 })
+        await login.start(); return state()
+      case "cancel-login": login.cancel(); return state()
       case "status":
         return state()
+      case "finish-setup":
+      case "retry-setup": {
+        authenticated(session, "请先登录 NovaFlow")
+        const setup = session.projection().setup
+        const retry = operation === "retry-setup"
+        const allowed = retry ? ["sync_error", "config_error"] : ["done", "sync_error", "config_error"]
+        if (!allowed.includes(setup?.stage) || !session.setSetupStage(payload.id, setup.stage, retry ? "sync" : null)) {
+          throw Object.assign(new Error("同步状态已变化，请刷新后重试"), { status: 409 })
+        }
+        if (retry) {
+          // A poll that began before this click may still be completing.
+          const id = setup.id
+          void Promise.resolve(sync.running).catch(() => {}).then(() => {
+            const current = session.projection().setup
+            if (current?.id === id && current.stage === "sync") return sync.syncNow("login")
+          }).catch(() => session.setSetupStage(id, "sync", "sync_error"))
+        }
+        return state()
+      }
       case "initialization-options": {
         authenticated(session, "请先连接 NovaFlow 再初始化")
         const owner = session.ownership()
@@ -131,6 +142,10 @@ export function createNativeControl({
         await skills.refreshStore()
         return state()
       case "skill-detail":
+        if (payload.sourceKind === "builtin") {
+          const { skill, version } = await bundledPackage(payload.skillId)
+          return { skill, versions: [version] }
+        }
         authenticated(session, "Sign in to NovaFlow before opening a skill")
         capability(session, "company_skills", "The company store requires an active enterprise account")
         if (String(payload.sourceKind ?? "") !== "company") throw Object.assign(new Error("Platform skill recommendations have been retired"), { code: "PLUGIN_CAPABILITY_DENIED", status: 403 })
@@ -139,6 +154,11 @@ export function createNativeControl({
           skillId: String(payload.skillId ?? ""),
         })
       case "install-store-skill": {
+        if (payload.sourceKind === "builtin") {
+          const entry = await skills.install({ ...await bundledPackage(payload.skillId), sourceKind: "builtin" })
+          if (entry.registration !== "registered") throw new Error(entry.registrationError?.message || "技能登记失败")
+          return state()
+        }
         authenticated(session, "Sign in to NovaFlow before installing a skill")
         const sourceKind = String(payload.sourceKind ?? "")
         capability(session, "company_skills", "Company skills require an active enterprise account")
@@ -160,7 +180,6 @@ export function createNativeControl({
         await host.openEnterpriseGuide()
         return { opened: true }
       case "local-skills":
-        capability(session, "company_skills", "企业用户才可使用本机技能功能")
         return { skills: await host.listSkills() }
       case "agents":
         capability(session, "company_skills", "企业用户才可使用技能功能")
@@ -180,6 +199,7 @@ export function createNativeControl({
           updateSkillId: payload.updateSkillId ? String(payload.updateSkillId) : "",
           expectedVersion: Number(payload.expectedVersion ?? 0),
           idempotencyKey: String(payload.idempotencyKey ?? ""),
+          previewHash: String(payload.previewHash || ""),
         })
       case "remove-skill": {
         capability(session, "company_skills", "企业用户才可使用技能功能")
@@ -197,6 +217,7 @@ export function createNativeControl({
         return state()
       }
       case "logout": {
+        login.cancel()
         const result = await session.logout()
         await nativeProviders?.clear()
         if (forgetHostAuth) await forgetHostAuth()
@@ -207,7 +228,7 @@ export function createNativeControl({
     }
   }
 
-  return { command }
+  return { command, stop: login.cancel }
 }
 
 export { OPERATIONS }

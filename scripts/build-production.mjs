@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
+import { createZip } from "../src/skill-packages.mjs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -11,6 +12,7 @@ const localRoot = join(root, ".local")
 const outputName = `${pkg.name}-${pkg.version}-production`
 const output = join(localRoot, outputName)
 const staged = `${output}.new`
+const stagedZip = `${staged}.zip`
 
 await mkdir(localRoot, { recursive: true })
 await rm(staged, { recursive: true, force: true })
@@ -31,7 +33,29 @@ try {
   execFileSync("tar", ["-czf", `${output}.tgz`, "-C", localRoot, outputName], {
     env: { ...process.env, COPYFILE_DISABLE: "1" },
   })
+  const files = []
+  for (const entry of await readdir(output, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const path = join(entry.parentPath, entry.name)
+    files.push({ path: outputName + "/" + path.slice(output.length + 1).replaceAll("\\", "/"), bytes: await readFile(path) })
+  }
+  await writeFile(stagedZip, createZip(files))
+  if (process.platform === "darwin") {
+    const extracted = await mkdtemp(join(localRoot, ".zip-check-"))
+    try {
+      execFileSync("/usr/bin/ditto", ["-x", "-k", stagedZip, extracted])
+      for (const file of files) {
+        if (!(await readFile(join(extracted, file.path))).equals(file.bytes)) {
+          throw new Error(`ZIP content differs after extraction: ${file.path}`)
+        }
+      }
+    } finally {
+      await rm(extracted, { recursive: true, force: true })
+    }
+  }
+  await rename(stagedZip, `${output}.zip`)
   process.stdout.write(output + "\n")
 } finally {
   await rm(staged, { recursive: true, force: true })
+  await rm(stagedZip, { force: true })
 }

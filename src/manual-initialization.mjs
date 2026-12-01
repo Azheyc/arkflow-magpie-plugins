@@ -17,7 +17,8 @@ async function readObject(path, optional = false) {
   }
 }
 
-// Only these two host settings can be changed, and only by the explicit command.
+const DEFAULT_IMAGE_MODEL = "gpt-image-2.6"
+
 export class ManualInitialization {
   constructor({ host, accounts, markerStore, backupStore, directory }) {
     Object.assign(this, { host, accounts, markerStore, backupStore, directory })
@@ -25,23 +26,26 @@ export class ManualInitialization {
   }
   status() {
     const marker = this.markerStore.read()
-    const fields = marker.fields || {}
+    const fields = { ...marker.fields }
+    delete fields.updateChannel
     const needsImageCheck = fields.imageGen?.status === "success" && fields.imageGen.hostValidated !== true
+    const complete = fields.mcp?.status === "success" && ["success", "skipped"].includes(fields.imageGen?.status) && !needsImageCheck
     return {
-      status: needsImageCheck ? "partial_failure" : marker.status === "running" && !this.pending ? "partial_failure" : marker.status === "wait_config" || !marker.status ? "pending" : marker.status,
+      status: marker.status === "running" ? this.pending ? "running" : "partial_failure"
+        : complete ? "complete" : needsImageCheck ? "partial_failure" : marker.status === "wait_config" || !marker.status ? "pending" : marker.status,
       fields: Object.keys(fields).filter(key => fields[key].status === "success" && !(key === "imageGen" && needsImageCheck)),
-      failures: Object.entries(fields).filter(([key, item]) => item.status !== "success" || (key === "imageGen" && needsImageCheck)).map(([key]) => key),
+      failures: Object.entries(fields).filter(([key, item]) => !["success", "skipped"].includes(item.status) || (key === "imageGen" && needsImageCheck)).map(([key]) => key),
       results: Object.entries(fields).map(([id, item]) => ({ id, status: id === "imageGen" && needsImageCheck ? "pending" : item.status, message: id === "imageGen" && needsImageCheck ? "请点击初始化配置，重新确认生图模型" : item.message || "" })),
       updatedAt: marker.updatedAt || "",
-      manual: true,
+      manual: marker.automatic !== true,
     }
   }
   run(options = {}) {
     if (!this.pending) this.pending = this.apply(options).finally(() => { this.pending = null })
     return this.pending
   }
-  async editSetting(field, value) {
-    if (!['imageGen', 'updateChannel'].includes(field)) throw new Error("不支持的初始化字段")
+  async saveImageModel(value, assertCurrent) {
+    const field = "imageGen"
     const path = join(this.directory, "settings.json")
     const before = await readObject(path, true)
     if (before.links > 1) throw new Error("设置文件使用了硬链接，请在 Magpie 设置中手动选择此项")
@@ -54,11 +58,12 @@ export class ManualInitialization {
       // Never merge from an old settings snapshot over a concurrent user edit.
       const current = await readObject(path, true)
       if (current.text !== before.text) throw new Error("Magpie 设置正在被修改，请重试初始化")
+      assertCurrent()
       await rename(temporary, path)
       if ((await readObject(path)).value[field] !== value) throw new Error("设置保存后校验失败，请重试")
     } finally { await rm(temporary, { force: true }) }
   }
-  async imageMCP() {
+  async imageMCP(assertCurrent) {
     if (!this.host.available) throw new Error("暂时无法连接 Magpie，请重新打开插件页面后重试")
     const applied = (await readObject(join(this.directory, "applied.json"), true)).value
     const agents = []
@@ -78,6 +83,7 @@ export class ManualInitialization {
     const backups = this.backupStore.read()
     if (!Object.hasOwn(backups, "mcp")) this.backupStore.write({ ...backups, mcp: existing || null })
     const targets = [...new Set([...(existing?.agents || []), ...agents])].filter(id => /^[a-z0-9][a-z0-9_.-]{0,79}$/.test(id)).sort()
+    assertCurrent()
     if (!existing) {
       await this.host.run(["library", "mcp", "add", "magpie-image", this.host.magpiePath, "mcp", "image", "agents=" + (targets.join(",") || "none")], { timeout: 60_000 })
     } else if (targets.some(id => !existing.agents?.includes(id))) {
@@ -86,6 +92,7 @@ export class ManualInitialization {
     let afterData = (await readObject(path)).value
     const linked = id => afterData.applied?.[id]?.mcp?.includes("magpie-image") || (afterData.MCPHub === true && afterData.applied?.[id]?.mcp?.includes("magpie"))
     if (agents.some(id => !linked(id))) {
+      assertCurrent()
       await this.host.run(["library", "sync"], { timeout: 60_000 })
       afterData = (await readObject(path)).value
     }
@@ -98,11 +105,12 @@ export class ManualInitialization {
     const providers = (await readObject(join(this.directory, "providers.json"), true)).value.providers || []
     const managed = new Map((this.accounts.projection().native?.providers || []).filter(item => !item.off).map(item => [item.id, item]))
     const current = typeof settings.imageGen === "string" ? settings.imageGen : ""
-    const images = [], videos = []
+    const images = [], videos = [], preferred = []
     let catalogUnavailable = false
     for (const provider of providers) {
       if (provider.off || typeof provider.id !== "string") continue
       const owned = managed.get(provider.id)
+      if (owned?.emptyCatalog) continue
       if (!owned && !current.startsWith(provider.id + "/")) continue
       let catalog
       try { catalog = await this.host.readProviderCatalog(provider.id, { includeUnmanaged: !owned }) }
@@ -113,51 +121,62 @@ export class ManualInitialization {
         const entry = { reference: ref, name: model.name || model.id, group: owned?.groupName || provider.name || provider.id }
         const kind = settings.modelKinds?.[ref]
         const automatic = !kind || kind === "auto"
-        if (kind === "image" || (automatic && model.draws === true && model.films !== true)) images.push(entry)
+        if (kind === "image" || (automatic && model.draws === true && model.films !== true)) {
+          images.push(entry)
+          if (model.id === DEFAULT_IMAGE_MODEL) preferred.push(ref)
+        }
         if (owned && (kind === "video" || (automatic && model.films === true))) videos.push(entry)
       }
     }
+    const currentAvailable = images.some(item => item.reference === current)
     return {
       imageModels: images,
       catalogUnavailable,
-      selectedImageModel: images.some(item => item.reference === current) ? current : images.length === 1 ? images[0].reference : "",
-      currentImageModelMissing: !!current && !images.some(item => item.reference === current),
+      selectedImageModel: preferred.includes(current) ? current : preferred[0] || (currentAvailable ? current : images.length === 1 ? images[0].reference : ""),
+      currentImageModelMissing: !!current && !currentAvailable,
       videoModelsAvailable: videos.length,
       videoConfigured: !!settings.videoGen,
     }
   }
 
-  async imageReference(imageModel = "") {
+  async imageReference(imageModel = "", automatic = false) {
     const options = await this.options()
     const reference = imageModel || options.selectedImageModel
     if (reference && options.imageModels.some(item => item.reference === reference)) return reference
+    if (automatic && !options.catalogUnavailable) return ""
     if (options.imageModels.length > 1) throw new Error("请选择要使用的生图模型，再确认初始化")
     throw new Error("尚未获取到可用生图模型，请先点击立即同步或在 Magpie 供应商页面获取模型")
   }
 
-  async apply({ imageModel = "", assertCurrent = () => {} } = {}) {
+  async apply({ imageModel = "", automatic = false, assertCurrent = () => {} } = {}) {
     const marker = this.markerStore.read()
-    marker.fields ||= {}
+    marker.fields = {}
+    marker.automatic = automatic
     const tasks = [
-      ["mcp", () => this.imageMCP()],
+      ["mcp", () => this.imageMCP(assertCurrent)],
       ["imageGen", async () => {
-        const reference = await this.imageReference(imageModel)
+        const reference = await this.imageReference(imageModel, automatic)
+        if (!reference) return ""
         assertCurrent()
-        await this.editSetting("imageGen", reference)
+        await this.saveImageModel(reference, assertCurrent)
         return "已选择 " + reference.slice(reference.indexOf("/") + 1)
       }],
-      ["updateChannel", async () => { await this.editSetting("updateChannel", "stable"); return "已设置为稳定版" }],
     ]
     marker.status = "running"
     this.markerStore.write(marker)
     for (const [id, task] of tasks) {
       assertCurrent()
-      try { marker.fields[id] = { status: "success", message: await task(), ...(id === "imageGen" ? { hostValidated: true } : {}) } }
+      try {
+        const message = await task()
+        marker.fields[id] = message ? { status: "success", message, ...(id === "imageGen" ? { hostValidated: true } : {}) }
+          : { status: "skipped", message: "暂无可自动选择的生图模型，可稍后在配置初始化中选择。" }
+      }
       catch (error) { marker.fields[id] = { status: "failed", message: error.message } }
+      assertCurrent()
       marker.updatedAt = new Date().toISOString()
       this.markerStore.write(marker)
     }
-    marker.status = tasks.every(([id]) => marker.fields[id]?.status === "success") ? "complete" : "partial_failure"
+    marker.status = tasks.some(([id]) => marker.fields[id]?.status === "failed") ? "partial_failure" : "complete"
     this.markerStore.write(marker)
     return this.status()
   }

@@ -271,6 +271,7 @@ export function createPageServer({
             updateSkillId: body.updateSkillId ? String(body.updateSkillId) : "",
             expectedVersion: Number(body.expectedVersion ?? 0),
             idempotencyKey: String(body.idempotencyKey ?? ""),
+            previewHash: String(body.previewHash || ""),
           })
           json(response, 200, { result, state: state() })
           return

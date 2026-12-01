@@ -89,7 +89,7 @@ globalThis.createNovaFlowStatePolling = ({ read, active, onError, setTimer = set
       current = null
       if (!stopped && active()) {
         if (rerun) { rerun = false; void tick() }
-        else if (!failed) timer = setTimer(tick, interval)
+        else if (!failed) timer = setTimer(tick, typeof interval === "function" ? interval() : interval)
       }
     }
   }

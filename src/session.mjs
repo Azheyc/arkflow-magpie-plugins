@@ -77,6 +77,7 @@ export class SessionManager {
     const authenticated = this.state.status === "authenticated"
     return {
       status: this.state.status ?? "signed_out",
+      setup: authenticated && this.state.setupStage ? { id: this.state.loginRevision, stage: this.state.setupStage } : null,
       userId: authenticated ? this.state.userId ?? null : null,
       displayName: authenticated ? this.state.displayName ?? "" : "",
       accountMode: authenticated ? this.state.accountMode ?? null : null,
@@ -105,12 +106,13 @@ export class SessionManager {
     }
   }
 
-  async acceptLogin(result, { owner } = {}) {
+  async acceptLogin(result, { owner, signal } = {}) {
     // Provider credentials enter the same session boundary as token pairs.
     const access = result?.access_token ?? result?.access
     const refresh = result?.refresh_token ?? result?.refresh
     if (!access || !refresh) throw new Error("NovaFlow login returned no token pair")
-    const bootstrap = await this.api.bootstrap(access)
+    const bootstrap = await this.api.bootstrap(access, signal)
+    signal?.throwIfAborted()
     if (!bootstrap || bootstrap.schema_version !== 1) {
       throw Object.assign(new Error("NovaFlow contract schema is unsupported"), { code: "PLUGIN_SCHEMA_UNSUPPORTED" })
     }
@@ -132,9 +134,12 @@ export class SessionManager {
       role: String(bootstrap.role ?? ""),
       access: String(access),
       refresh: String(refresh),
-      expiresAt: Number(result.expires ? result.expires : this.now() + Number(result.expires_in ?? 7200) * 1000),
+      sessionId: result.session_id || "",
+      expiresAt: result.refresh_token_rotation === "none" && result.expires_in === null ? 0 : Number(result.expires || this.now() + Number(result.expires_in ?? 7200) * 1000),
       bootstrap,
       loginRevision: randomId(),
+      setupStage: "sync",
+      setupPid: process.pid,
       supersededCredentials: [...supersededCredentials].slice(-32),
       localLogout: false,
       logoutSynced: true,
@@ -144,6 +149,19 @@ export class SessionManager {
     this.persist()
     this.emit(previousAccount && previousAccount !== accountId ? "account-switch" : "login")
     return { accountId, bootstrap }
+  }
+
+  setSetupStage(id, from, stage, { worker = false } = {}) {
+    const setup = this.projection().setup
+    if (!setup || setup.id !== id || setup.stage !== from) return false
+    const pid = this.state.setupPid
+    if (worker && pid && pid !== process.pid) {
+      try { process.kill(pid, 0); return false } catch (error) { if (error.code !== "ESRCH") return false }
+    }
+    this.state.setupPid = process.pid
+    this.state.setupStage = stage
+    this.persist()
+    return true
   }
 
   async activateAuth(auth) {
@@ -215,7 +233,7 @@ export class SessionManager {
       if (!tokens?.access_token || !tokens?.refresh_token) throw new Error("NovaFlow refresh returned an incomplete token pair")
       this.state.access = tokens.access_token
       this.state.refresh = tokens.refresh_token
-      this.state.expiresAt = this.now() + Number(tokens.expires_in ?? 7200) * 1000
+      this.state.expiresAt = tokens.refresh_token_rotation === "none" && tokens.expires_in === null ? 0 : this.now() + Number(tokens.expires_in ?? 7200) * 1000
       this.state.status = "authenticated"
       this.state.lastError = ""
       this.persist()
@@ -265,6 +283,9 @@ export class SessionManager {
     const accountId = String(bootstrap.user_id ?? this.state.userId ?? "")
     const switched = accountId && this.state.accountId && accountId !== this.state.accountId
     if (switched) {
+      this.state.loginRevision = randomId()
+      this.state.setupStage = "sync"
+      this.state.setupPid = process.pid
       this.generation++
     }
     this.state.accountId = accountId
@@ -279,6 +300,11 @@ export class SessionManager {
 
   async logout() {
     this.reload()
+    const owner = this.ownership()
+    if (this.state.access?.startsWith("nfds_")) {
+      try { await this.api.revoke(this.state.access) } catch (error) { if (error.status !== 401) throw error }
+      this.assertOwnership(owner)
+    }
     const loggedOutCredential = stableId(this.state.access, this.state.refresh)
     this.generation++
     this.state = {
