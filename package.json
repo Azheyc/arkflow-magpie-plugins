@@ -1,6 +1,6 @@
 {
   "name": "novaflow-magpie-plugins",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "NovaFlow account, native provider synchronization and company skills for Magpie",
   "type": "module",
   "main": "./index.mjs",

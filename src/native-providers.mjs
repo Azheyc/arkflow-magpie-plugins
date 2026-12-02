@@ -61,15 +61,14 @@ function connectionFor(config, row) {
   }
   const root = config.origin
   const base = { key: row.key, chat: "", responses: "", anthropic: "", gemini: "", decide: "", baseAPI: "" }
-  switch (String(row.platform || "").toLowerCase()) {
-    case "anthropic": return { ...base, anthropic: root, baseAPI: "anthropic" }
-    case "gemini": return { ...base, gemini: root + "/v1beta", baseAPI: "gemini" }
-    case "antigravity": return { ...base, anthropic: root, gemini: root + "/v1beta", baseAPI: "anthropic" }
-    case "composite": return { ...base, chat: root + "/v1", responses: root + "/v1", anthropic: root, gemini: root + "/v1beta", baseAPI: "responses" }
-    case "typesafe": return { ...base, decide: root + "/v1", baseAPI: "decide" }
-    case "openai": return { ...base, chat: root + "/v1", responses: root + "/v1", baseAPI: "responses" }
-    default: return { ...base, chat: root + "/v1", baseAPI: "chat" }
-  }
+  // NovaFlow can report platform=openai for every family, including Claude.
+  // Use the server's group name, never the user's editable provider or Key name.
+  const group = String(row.group_name || "").normalize("NFKC").toLowerCase()
+  const claude = /(?:^|[^a-z])claude(?![a-z])/.test(group)
+  const gpt = /(?:^|[^a-z])(?:chat)?gpt(?![a-z])/.test(group)
+  if (claude && !gpt) return { ...base, anthropic: root, baseAPI: "anthropic" }
+  if (gpt && !claude) return { ...base, responses: root + "/v1", baseAPI: "responses" }
+  return { ...base, chat: root + "/v1", responses: root + "/v1", baseAPI: "responses" }
 }
 
 // The ledger proves ownership by connection fingerprint, never by name alone.

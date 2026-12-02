@@ -1,12 +1,12 @@
-# NovaFlow for Magpie 2.0.5
+# NovaFlow for Magpie 2.0.6
 
 Use NovaFlow group models, bundled skills and company skills in stock Magpie. Magpie 0.1.5235 or newer is recommended.
 
 ## Installation and sign-in
 
-1. Extract `novaflow-magpie-plugins-2.0.5-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
+1. Extract `novaflow-magpie-plugins-2.0.6-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
 2. Open NovaFlow in the sidebar and choose **Sign in to NovaFlow**. Sign in and confirm in your system browser. If the browser does not open, copy the pending authorization link into a browser on the same computer. Users upgrading from 1.7.1 authorize once again.
-3. Return to Magpie to see progress. The plugin syncs models and skills, then sets up image generation. Select **Done** to enter the plugin. Each authorized model key gets a native provider. Model selection, image/video configuration and inference use Magpie’s native settings. If no groups are available, check your platform account permissions.
+3. Return to Magpie to see progress. The plugin syncs models and skills, then sets up image generation. Select **Done** to enter the plugin. Each authorized model key gets a native provider. Group names marked Claude use Anthropic Messages, and those marked GPT use OpenAI Responses. Other groups, including groups marked with both names, use Chat Completions and Responses. Model selection, image/video configuration and inference use Magpie’s native settings. If no groups are available, check your platform account permissions.
 
 The plugin connects to [NovaFlow](https://www.ycnovaflow.vip) and stores the account grant in its private directory. Signing out revokes this login and clears owned connections. Manually customized connections can produce a conflict. Installed skills remain in the Library.
 
