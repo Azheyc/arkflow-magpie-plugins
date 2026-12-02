@@ -557,7 +557,14 @@ function renderLoginSetup(setup) {
   const settled = failed || stage === "done"
   const imageNote = state.defaults?.results?.find(item => item.id === "imageGen" && item.status === "skipped")?.message
   let detail = ""
-  if (stage === "config" && state.defaults?.status === "running") detail = state.defaults.fields?.includes("mcp") ? "正在设置生图模型…" : "正在关联 Magpie 生图工具…"
+  if (stage === "config" && state.defaults?.status === "running") detail = ({
+    agentModels: "正在选择 Agent 的默认模型…",
+    mcp: "正在关联 Magpie 生图工具…",
+    imageGen: "正在设置生图模型…",
+    agentEffort: "正在设置新会话默认思考强度…",
+    autostart: "正在开启 Magpie 开机自启…",
+    hostUpdates: "正在设置每日版和自动更新…",
+  })[state.defaults.currentTask] || "正在初始化 Magpie 配置…"
   if (stage === "config_error") detail = state.defaults?.results?.filter(item => item.status === "failed").map(item => item.message).join(" · ")
   if (stage === "sync_error") detail = state.accounts?.native?.failures?.[0]?.message || state.sync?.errorCode || "账户数据未完全同步，请检查网络后重试。"
   const view = JSON.stringify([id, stage, busy, pageError, imageNote, detail])

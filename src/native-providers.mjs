@@ -139,7 +139,7 @@ export class NativeProviderSync {
       for (const row of clear ? [] : this.accounts.rows.values()) {
         const id = nativeProviderId(this.config.origin, identity.userId, row.key_id)
         const group = String(row.group_name || row.group_id || "未分组")
-        const name = "NovaFlow · " + group + (names.get(group) > 1 ? " · " + String(row.display_name || row.key_id) : "")
+        const name = group + "·NovaFlow" + (names.get(group) > 1 ? "·" + String(row.display_name || row.key_id) : "")
         try {
           desired.set(id, { id, name, ...connectionFor(this.config, row), balance, keyId: String(row.key_id), groupName: group })
         } catch (error) { failures.push({ id, code: error.code, message: error.message }) }

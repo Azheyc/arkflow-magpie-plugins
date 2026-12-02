@@ -117,9 +117,16 @@ export function createNativeControl({
         }
         return state()
       }
-      case "sync":
-        await sync.syncNow("native")
+      case "sync": {
+        const before = session.projection()
+        const result = await sync.syncNow("native")
+        const current = session.projection()
+        if (result.status === "ready" && current.status === "authenticated" && !before.setup && !current.setup && before.generation === current.generation) {
+          const owner = session.ownership()
+          await defaults.configureAgentModels({ repairOnly: true, assertCurrent: () => session.assertOwnership(owner) })
+        }
         return state()
+      }
       case "skill-store":
         authenticated(session, "Sign in to NovaFlow before opening the skill store")
         capability(session, "company_skills", "The company store requires an active enterprise account")

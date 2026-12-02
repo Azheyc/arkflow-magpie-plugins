@@ -10,6 +10,32 @@ import { manifestFor, hashSkillManifest } from "./skill-packages.mjs"
 const ALIAS_RE = /^[a-z0-9][a-z0-9_-]{0,79}$/
 const LIBRARY_SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/
 const AGENT_RE = /^[a-z0-9][a-z0-9_.-]{0,79}$/
+const AGENT_MODEL_DEFAULTS = [
+  { id: "codex", name: "Codex" },
+  { id: "claude", name: "Claude Code" },
+  { id: "dsh", name: "DeepSeek Harness" },
+]
+const NOVAFLOW_MODEL = /^novaflow-key-[a-f0-9]{20}\/\S+$/
+const GPT_SOL = /^gpt-\d+(?:\.\d+)*-sol(?:$|[-_])/i
+const MODEL_ORDER = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
+const AGENT_CLI = { env: { NO_COLOR: "1" }, timeout: 30_000 }
+
+function catalogModelRef(value) {
+  return value.replace(/^magpie\//, "")
+}
+
+function oldNovaFlowModel(ref) {
+  const direct = /^(?:novaflow-key-[a-f0-9]{20}|novaflow)\/([^\s,]+)$/.exec(ref)
+  if (direct) return direct[1]
+  const legacy = /^nf:[^:\s]+:([A-Za-z0-9_-]+)$/.exec(ref)
+  return legacy ? Buffer.from(legacy[1], "base64url").toString() : ""
+}
+
+function detectedAgentRows(listing) {
+  return [...listing.matchAll(/^ {2,}(\S[^\r\n]*?) {2,}(\S[^\r\n]*)/gm)].map(([, label, summary]) => ({
+    name: label.replace(/ hidden$/, ""), summary,
+  })).filter(({ summary }) => !/^(?:CLI not found|magpie added|magpie .+ add|not detected)\b/.test(summary))
+}
 
 function runChild(exec, command, args, options = {}) {
   return new Promise((resolvePromise, reject) => {
@@ -330,6 +356,109 @@ export class MagpieHostAdapter {
     if (!this.available) throw new Error(this.lastError || "Magpie CLI is unavailable")
     const result = await this.run(["agents"], { timeout: 20_000 })
     return result.stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && AGENT_RE.test(line)).slice(0, 64)
+  }
+
+  async enableAutostart(assertCurrent) {
+    const cli = { env: { NO_COLOR: "1" } }
+    const enabled = /(?:magpie opens at login, in the tray|magpie starts the gateway at boot \(requires Termux:Boot\))\s*$/m
+    const blocked = "macOS 阻止了 Magpie 开机自启，请在系统设置的「通用 → 登录项与扩展」中允许 Magpie 在后台运行，再重试。"
+    const failed = "无法启用 Magpie 开机自启，请在 Magpie 设置中检查后重试。"
+    const readStatus = async args => {
+      let stdout
+      try { ({ stdout } = await this.run(args, cli)) } catch { throw new Error(failed) }
+      if (stdout.includes("it is switched off in System Settings")) throw new Error(blocked)
+      return stdout
+    }
+    const current = await readStatus(["autostart"])
+    if (enabled.test(current)) return
+    if (!current.includes("magpie doesn't open at login")) throw new Error(failed)
+    assertCurrent()
+    if (!enabled.test(await readStatus(["autostart", "on"]))) throw new Error(failed)
+  }
+
+  async detectedAgents() {
+    try {
+      return detectedAgentRows((await this.run(["ls"], AGENT_CLI)).stdout)
+    } catch (error) {
+      if (error.code === 1 && /^magpie: no supported agents found on this machine\s*$/.test(error.stderr)) return []
+      throw new Error("暂时无法读取 Magpie 的 Agent 列表")
+    }
+  }
+
+  async configureAgentModels(providers, { repairOnly = false, disconnected = {}, assertCurrent }) {
+    const candidates = []
+    for (const provider of providers) {
+      if (provider.off || provider.emptyCatalog) continue
+      for (const model of provider.models || []) {
+        const ref = `${provider.id}/${model.id}`
+        if (GPT_SOL.test(model.id) && NOVAFLOW_MODEL.test(ref) && !model.draws && !model.films) {
+          candidates.push({ ref, model: model.id, stable: /稳定|\bstable\b/i.test(provider.groupName || "") })
+        }
+      }
+    }
+    if (!candidates.length) return 0
+    candidates.sort((a, b) => Number(b.stable) - Number(a.stable) || MODEL_ORDER.compare(b.model, a.model))
+    const detected = new Set((await this.detectedAgents()).map(agent => agent.name))
+    let configured = 0
+    const failed = []
+    for (const { id, name } of AGENT_MODEL_DEFAULTS) {
+      if (!detected.has(name) || disconnected[id + ".disconnected"] === "1") continue
+      assertCurrent()
+      const readModel = async () => {
+        const { stdout } = await this.run([id, "model"], AGENT_CLI)
+        const value = stdout.trim().split(/\r?\n/).find(line => line.startsWith(name + " model "))?.slice(name.length + 7)
+        if (!value) throw new Error("Unexpected Magpie model state")
+        return catalogModelRef(value.trim())
+      }
+      try {
+        const current = await readModel()
+        const currentRef = current.replace(/\[1m\]$/, "")
+        const previousModel = oldNovaFlowModel(currentRef)
+        if (!previousModel && (repairOnly || current !== "default")) continue
+        const { stdout } = await this.run(["models", id], AGENT_CLI)
+        const visible = new Set(stdout.split(/\r?\n/).map(line => /^ {2}(\S+)/.exec(line)?.[1]))
+        if (visible.has(current) || visible.has(currentRef)) continue
+        const available = candidates.filter(item => visible.has(item.ref))
+        const pick = (available.find(item => item.model === previousModel) || available[0])?.ref
+        if (!pick || await readModel() !== current) continue
+        assertCurrent()
+        // A prefixed ref makes Magpie reject a model that disappeared after listing.
+        await this.run([id, "model", "magpie/" + pick], AGENT_CLI)
+        const saved = await readModel()
+        if (saved !== pick && saved !== pick + "[1m]") throw new Error("Magpie did not retain the model choice")
+        configured++
+      } catch {
+        assertCurrent()
+        failed.push(name)
+      }
+    }
+    if (failed.length) throw new Error(`未能为以下 Agent 设置 NovaFlow 模型：${failed.join("、")}。请重试或在 Magpie 的 Agent 页面检查。`)
+    return configured
+  }
+
+  async setNewSessionEffortHigh(assertCurrent) {
+    let configured = 0
+    const failed = new Set()
+    const seen = new Set()
+    for (const { name, summary } of await this.detectedAgents()) {
+      if (!/^[\p{L}\p{N}][\p{L}\p{N} ._()#@+-]{0,119}$/u.test(name) || seen.has(name)) continue
+      seen.add(name)
+      if (/(?:^| ·  )(?:effort|thinking) high(?:\s|$)/.test(summary)) { configured++; continue }
+      assertCurrent()
+      try {
+        // Agent names resolve case-insensitively. Uppercase keeps them distinct
+        // from Magpie's lowercase top-level commands, even for custom agents.
+        const { stdout } = await this.run([name.toUpperCase(), "effort", "high"], AGENT_CLI)
+        if (/ (?:effort|thinking) high(?: \(unchanged\))?\s*$/m.test(stdout)) configured++
+        else failed.add(name)
+      } catch (error) {
+        const unavailable = /^(?:magpie: )?(?:pick a model through magpie for .+ first;|.+(?:has no field "effort" \(fields:|takes an effort of .+not "high"|sends .+ no effort|runs .+, not high \(it would send))/m
+        if (error.code === 1 && unavailable.test(error.stderr)) continue
+        failed.add(name)
+      }
+    }
+    if (failed.size) throw new Error(`以下 Agent 的新会话思考强度未能设为高：${[...failed].join("、")}`)
+    return configured
   }
 
   async readSkillFiles(name) {

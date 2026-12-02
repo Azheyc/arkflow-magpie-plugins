@@ -18,6 +18,7 @@ async function readObject(path, optional = false) {
 }
 
 const DEFAULT_IMAGE_MODEL = "gpt-image-2.6"
+const UPDATE_SETTINGS = { updateChannel: "daily", noAutoDownload: false, autoRestart: true, noAutoUpdate: false }
 
 export class ManualInitialization {
   constructor({ host, accounts, markerStore, backupStore, directory }) {
@@ -28,8 +29,10 @@ export class ManualInitialization {
     const marker = this.markerStore.read()
     const fields = { ...marker.fields }
     delete fields.updateChannel
+    delete fields.agentModelNames
     const needsImageCheck = fields.imageGen?.status === "success" && fields.imageGen.hostValidated !== true
     const complete = fields.mcp?.status === "success" && ["success", "skipped"].includes(fields.imageGen?.status) && !needsImageCheck
+      && Object.values(fields).every(item => ["success", "skipped"].includes(item.status))
     return {
       status: marker.status === "running" ? this.pending ? "running" : "partial_failure"
         : complete ? "complete" : needsImageCheck ? "partial_failure" : marker.status === "wait_config" || !marker.status ? "pending" : marker.status,
@@ -37,6 +40,7 @@ export class ManualInitialization {
       failures: Object.entries(fields).filter(([key, item]) => !["success", "skipped"].includes(item.status) || (key === "imageGen" && needsImageCheck)).map(([key]) => key),
       results: Object.entries(fields).map(([id, item]) => ({ id, status: id === "imageGen" && needsImageCheck ? "pending" : item.status, message: id === "imageGen" && needsImageCheck ? "生图模型将在下次登录时重新确认" : item.message || "" })),
       updatedAt: marker.updatedAt || "",
+      currentTask: this.pending ? marker.currentTask || "" : "",
       manual: marker.automatic !== true,
     }
   }
@@ -44,23 +48,28 @@ export class ManualInitialization {
     if (!this.pending) this.pending = this.apply(options).finally(() => { this.pending = null })
     return this.pending
   }
-  async saveImageModel(value, assertCurrent) {
-    const field = "imageGen"
+  async saveSettings(patch, assertCurrent) {
     const path = join(this.directory, "settings.json")
     const before = await readObject(path, true)
-    if (before.links > 1) throw new Error("设置文件使用了硬链接，请在 Magpie 设置中手动选择此项")
+    if (before.links > 1) throw new Error("设置文件使用了硬链接，请在 Magpie 设置中手动配置")
+    const fields = Object.entries(patch)
     const backup = this.backupStore.read()
-    if (!Object.hasOwn(backup, field)) this.backupStore.write({ ...backup, [field]: { present: Object.hasOwn(before.value, field), value: before.value[field] ?? null } })
-    if (before.value[field] === value) return
+    const original = fields.filter(([field]) => !Object.hasOwn(backup, field))
+    if (original.length) {
+      for (const [field] of original) backup[field] = { present: Object.hasOwn(before.value, field), value: before.value[field] ?? null }
+      this.backupStore.write(backup)
+    }
+    if (fields.every(([field, value]) => before.value[field] === value)) return
     const temporary = path + ".novaflow-" + randomId(8)
     try {
-      await writeFile(temporary, JSON.stringify({ ...before.value, [field]: value }, null, 2) + "\n", { mode: 0o600, flag: "wx" })
+      await writeFile(temporary, JSON.stringify({ ...before.value, ...patch }, null, 2) + "\n", { mode: 0o600, flag: "wx" })
       // Never merge from an old settings snapshot over a concurrent user edit.
       const current = await readObject(path, true)
       if (current.text !== before.text) throw new Error("Magpie 设置正在被修改，请重试初始化")
       assertCurrent()
       await rename(temporary, path)
-      if ((await readObject(path)).value[field] !== value) throw new Error("设置保存后校验失败，请重试")
+      const saved = (await readObject(path)).value
+      if (fields.some(([field, value]) => saved[field] !== value)) throw new Error("设置保存后校验失败，请重试")
     } finally { await rm(temporary, { force: true }) }
   }
   async imageMCP(assertCurrent) {
@@ -148,6 +157,13 @@ export class ManualInitialization {
     throw new Error("尚未获取到可用生图模型，请先点击立即同步或在 Magpie 供应商页面获取模型")
   }
 
+  async configureAgentModels({ repairOnly = false, assertCurrent }) {
+    const providers = this.accounts.projection().native?.providers || []
+    if (!providers.length) return 0
+    const { value: disconnected } = await readObject(join(this.directory, "stash.json"), true)
+    return this.host.configureAgentModels(providers, { repairOnly, disconnected, assertCurrent })
+  }
+
   async apply({ imageModel = "", automatic = false, assertCurrent = () => {} } = {}) {
     const marker = this.markerStore.read()
     marker.fields = {}
@@ -158,14 +174,35 @@ export class ManualInitialization {
         const reference = await this.imageReference(imageModel, automatic)
         if (!reference) return ""
         assertCurrent()
-        await this.saveImageModel(reference, assertCurrent)
+        await this.saveSettings({ imageGen: reference }, assertCurrent)
         return "已选择 " + reference.slice(reference.indexOf("/") + 1)
       }],
     ]
+    if (automatic) {
+      tasks.unshift(["agentModels", async () => {
+        const count = await this.configureAgentModels({ assertCurrent })
+        return count ? `已为 ${count} 个 Agent 设置 NovaFlow 模型` : "暂无需要自动设置模型的 Agent"
+      }])
+      tasks.push(
+        ["agentEffort", async () => {
+          const count = await this.host.setNewSessionEffortHigh(assertCurrent)
+          return count ? `已将 ${count} 个 Agent 的新会话默认思考强度设为高` : "暂无支持高思考强度的 Agent"
+        }],
+        ["autostart", async () => {
+          await this.host.enableAutostart(assertCurrent)
+          return "已开启 Magpie 开机自启"
+        }],
+        ["hostUpdates", async () => {
+          await this.saveSettings(UPDATE_SETTINGS, assertCurrent)
+          return "已选择每日版并开启自动更新、下载和重启"
+        }],
+      )
+    }
     marker.status = "running"
-    this.markerStore.write(marker)
     for (const [id, task] of tasks) {
       assertCurrent()
+      marker.currentTask = id
+      this.markerStore.write(marker)
       try {
         const message = await task()
         marker.fields[id] = message ? { status: "success", message, ...(id === "imageGen" ? { hostValidated: true } : {}) }
@@ -176,6 +213,7 @@ export class ManualInitialization {
       marker.updatedAt = new Date().toISOString()
       this.markerStore.write(marker)
     }
+    delete marker.currentTask
     marker.status = tasks.some(([id]) => marker.fields[id]?.status === "failed") ? "partial_failure" : "complete"
     this.markerStore.write(marker)
     return this.status()
