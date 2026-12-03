@@ -176,6 +176,12 @@ button.text.sync-action:disabled, button.text.primary:disabled { opacity: 1; col
 .empty-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--pill); color: var(--fg-2); font-size: 18px; }
 .inline-error { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--red) 25%, var(--line)); background: var(--red-soft); color: var(--red); font-size: 12px; border-radius: 7px; margin: 8px 0; overflow-wrap: anywhere; }
 .inline-error[hidden] { display: none; }
+.sync-failures { display: grid; gap: 8px; padding: 0; margin: 8px 0 16px; list-style: none; }
+.sync-failure { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; text-align: left; }
+.sync-failure-detail { display: grid; gap: 2px; min-width: 0; }
+.sync-failure-detail strong { font-size: 12px; }
+.sync-failure-provider { font-size: 11px; color: var(--muted); }
+.sync-failure > button { flex: none; }
 .login-panel { max-width: 920px; margin: clamp(16px, 6vh, 64px) auto 0; border: 1px solid var(--line); border-radius: 22px; background: var(--card); overflow: hidden; }
 .login-hero { display: grid; justify-items: center; text-align: center; padding: clamp(36px, 7vh, 84px) 24px; background: radial-gradient(ellipse at 50% 0, var(--accent-soft), transparent 72%); }
 .login-hero .brand-icon { width: 64px; height: 64px; margin-bottom: 22px; }

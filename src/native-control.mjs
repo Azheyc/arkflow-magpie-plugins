@@ -8,6 +8,7 @@ const OPERATIONS = new Set([
   "retry-setup",
   "status",
   "sync",
+  "reset-provider",
   "skill-store",
   "skill-detail",
   "install-store-skill",
@@ -126,6 +127,16 @@ export function createNativeControl({
           await defaults.configureAgentModels({ repairOnly: true, assertCurrent: () => session.assertOwnership(owner) })
         }
         return state()
+      }
+      case "reset-provider": {
+        authenticated(session, "请先登录 NovaFlow")
+        const { providerId: id, revision } = payload
+        if (typeof id !== "string" || !/^novaflow-key-[a-f0-9]{20}$/.test(id) || typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision)) {
+          throw Object.assign(new Error("请从同步失败列表重新选择分组"), { status: 400 })
+        }
+        const result = await sync.syncNow("provider-reset", { id, revision })
+        if (!result.resetApplied) throw Object.assign(new Error(result.resetStale ? "分组配置或授权已变化，请重新同步后再确认重置" : "分组重置未完成，请检查连接后重试"), { status: 409 })
+        return { state: state(), result: { modelSyncFailed: result.accounts.native.failures.some(item => item.id === id) } }
       }
       case "skill-store":
         authenticated(session, "Sign in to NovaFlow before opening the skill store")

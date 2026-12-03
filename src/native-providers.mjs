@@ -8,6 +8,8 @@ const CONNECTION_FIELDS = ["key", "chat", "responses", "anthropic", "gemini", "d
 const fingerprint = value => stableId(...CONNECTION_FIELDS.map(field => value[field] || ""))
 const BALANCE_FIELDS = ["balanceURL", "balancePath", "balanceMethod", "balanceToken"]
 const balanceFingerprint = value => stableId(...BALANCE_FIELDS.map(field => value[field] || ""))
+const RESET_KEEP_FIELDS = ["name", "off", "icon", "iconFrom", "was", "gave", "models", "noModels", "bestInFamily", "freeOnly", "pickedFrom", "delisted"]
+const resetRevision = (owner, provider) => stableId("provider-reset", owner, provider)
 
 function accountBalance(config, identity, session) {
   const access = session.internalAuth?.()?.access
@@ -114,10 +116,10 @@ export class NativeProviderSync {
     return pending
   }
 
-  async apply({ signal, refresh = false, clear = false, foreignOnly = false } = {}) {
+  async apply({ signal, refresh = false, clear = false, foreignOnly = false, reset = null } = {}) {
     const owner = this.session.ownership()
     const release = await this.lock(signal)
-    let targets, pending, migrationRequired
+    let targets, pending, migrationRequired, describeFailure
     try {
       this.session.assertOwnership(owner)
       signal?.throwIfAborted()
@@ -128,12 +130,21 @@ export class NativeProviderSync {
       if (foreignOnly && ledger.userId === String(identity.userId) && ledger.origin === this.config.origin) return this.accounts.native
       if (foreignOnly) clear = true
       const entries = ledger.entries || {}
+      const ownedScope = ledger.userId === String(identity.userId) && ledger.origin === this.config.origin
+      let failureEntries = entries, failureScope = ownedScope
       const desired = new Map()
       const balance = clear ? null : accountBalance(this.config, identity, this.session)
       const names = new Map()
-      const failures = []
-      const ids = (before.value.providers || []).map(item => item.id)
-      if (new Set(ids).size !== ids.length) throw failure("PLUGIN_NATIVE_CONFIG_INVALID", "Magpie 存在重复供应商标识，请先在供应商页面检查")
+      const previousFailures = this.accounts.native.failures || []
+      const failures = reset ? previousFailures.filter(item => item.id !== reset.id) : []
+      const currentProviders = new Map((before.value.providers || []).map(item => [item.id, item]))
+      if (currentProviders.size !== (before.value.providers || []).length) throw failure("PLUGIN_NATIVE_CONFIG_INVALID", "Magpie 存在重复供应商标识，请先在供应商页面检查")
+      describeFailure = (id, code, message, current = currentProviders.get(id), revisionSource = current) => {
+        const owned = failureEntries[id], wanted = desired.get(id)
+        const groupName = wanted?.groupName || owned?.groupName || current?.name || ""
+        const canReset = failureScope && revisionSource && wanted && owned?.keyId === wanted.keyId
+        return { id, code, message, groupName, providerName: current?.name || wanted?.name || "", ...(canReset ? { resetRevision: resetRevision(owner, revisionSource) } : {}) }
+      }
       for (const row of clear ? [] : this.accounts.rows.values()) {
         const group = String(row.group_name || row.group_id || "未分组")
         names.set(group, (names.get(group) || 0) + 1)
@@ -144,22 +155,36 @@ export class NativeProviderSync {
         const name = group + "·NovaFlow" + (names.get(group) > 1 ? "·" + String(row.display_name || row.key_id) : "")
         try {
           desired.set(id, { id, name, ...connectionFor(this.config, row), balance, keyId: String(row.key_id), groupName: group })
-        } catch (error) { failures.push({ id, code: error.code, message: error.message }) }
+        } catch (error) {
+          if (!reset || reset.id === id) failures.push({ id, code: error.code, message: error.message, groupName: group, providerName: name })
+        }
+      }
+      if (reset) {
+        const current = currentProviders.get(reset.id), wanted = desired.get(reset.id), owned = entries[reset.id]
+        if (!ownedScope || !current || !wanted || owned?.keyId !== wanted.keyId || reset.revision !== resetRevision(owner, current)
+          || !previousFailures.some(item => item.id === reset.id && item.resetRevision === reset.revision)) {
+          throw failure("PLUGIN_NATIVE_RESET_STALE", "分组配置或授权已变化，请重新同步后再确认重置")
+        }
       }
       const nextEntries = {}, providers = [], queue = [], iconQueue = []
       const remaining = new Map(desired)
       let changed = false
       for (const current of before.value.providers || []) {
         const owned = entries[current.id], wanted = desired.get(current.id)
+        if (reset && current.id !== reset.id) {
+          providers.push(current)
+          if (owned) nextEntries[current.id] = owned
+          continue
+        }
         if (!owned) {
           providers.push(current)
           if (wanted) {
-            failures.push({ id: current.id, code: "PLUGIN_NATIVE_ID_CONFLICT", message: "同名供应商不是本插件创建的，未覆盖" })
+            failures.push(describeFailure(current.id, "PLUGIN_NATIVE_ID_CONFLICT", "供应商标识与本机配置冲突，请在 Magpie 中确认"))
             remaining.delete(current.id)
           }
           continue
         }
-        if (!(owned.fingerprints || []).includes(fingerprint(current))) {
+        if (!reset && !(owned.fingerprints || []).includes(fingerprint(current))) {
           let kept = current
           if (!wanted && current.balanceToken && (owned.balanceTokenFingerprints || []).includes(stableId(current.balanceToken))) {
             kept = { ...current }
@@ -172,7 +197,7 @@ export class NativeProviderSync {
           }
           providers.push(kept)
           nextEntries[current.id] = owned
-          failures.push({ id: current.id, code: "PLUGIN_NATIVE_OWNERSHIP_CONFLICT", message: "供应商连接已被手动修改，未覆盖或删除，请在 Magpie 中确认" })
+          failures.push(describeFailure(current.id, "PLUGIN_NATIVE_OWNERSHIP_CONFLICT", "供应商连接已被手动修改"))
           remaining.delete(current.id)
           continue
         }
@@ -182,13 +207,16 @@ export class NativeProviderSync {
         // Magpie omits empty protocol fields when saving an icon. Keep absent
         // empty fields absent so the next poll does not rewrite the config.
         const updates = Object.fromEntries(Object.entries(connection).filter(([field, value]) => value !== "" || Object.hasOwn(current, field)))
-        const next = { ...current, ...updates, name: current.name === owned.name ? wanted.name : current.name }
+        const next = reset
+          ? { ...connection, ...(balance || {}), website: this.config.origin + "/#" + current.id,
+            ...Object.fromEntries(RESET_KEEP_FIELDS.filter(field => Object.hasOwn(current, field)).map(field => [field, current[field]])) }
+          : { ...current, ...updates, name: current.name === owned.name ? wanted.name : current.name }
         if (!balance && owned.balanceFingerprints?.includes(balanceFingerprint(current))) {
           for (const field of BALANCE_FIELDS) delete next[field]
         }
         // Add or update only untouched balance settings. Custom balance queries
         // must never receive a newly synchronized connection credential.
-        const managesBalance = balance && (!BALANCE_FIELDS.some(field => current[field])
+        const managesBalance = !reset && balance && (!BALANCE_FIELDS.some(field => current[field])
           || (owned.balanceFingerprints || []).includes(balanceFingerprint(current)))
         if (managesBalance) Object.assign(next, balance)
         // User choices, aliases, disabled state, routing and extra settings stay native.
@@ -198,9 +226,10 @@ export class NativeProviderSync {
         const needsIcon = !!this.icon && !owned.iconInitialized && (!current.icon || current.icon === "generic" || current.icon === this.icon)
         nextEntries[current.id] = {
           ...owned, keyId, groupName, name: wanted.name,
-          fingerprints: [...new Set([fingerprint(current), newFingerprint])],
+          fingerprints: reset ? [newFingerprint] : [...new Set([fingerprint(current), newFingerprint])],
           pendingRefresh: owned.pendingRefresh || connectionChanged,
           iconInitialized: owned.iconInitialized || !needsIcon,
+          ...(reset ? { emptyCatalogAt: 0, balanceFingerprints: balance ? [balanceFingerprint(balance)] : [], balanceTokenFingerprints: balance ? [stableId(balance.balanceToken)] : [] } : {}),
           ...(managesBalance ? {
             balanceFingerprints: [...new Set([balanceFingerprint(current), balanceFingerprint(next)])],
             balanceTokenFingerprints: [...new Set([stableId(current.balanceToken || ""), stableId(next.balanceToken)])],
@@ -209,9 +238,9 @@ export class NativeProviderSync {
         if (needsIcon) iconQueue.push(current.id)
         if (JSON.stringify(current) !== JSON.stringify(next)) changed = true
         const emptyCheckDue = owned.emptyCatalogAt && Date.now() - owned.emptyCatalogAt >= this.config.retryMaxMs
-        if (!current.off && (refresh || emptyCheckDue || nextEntries[current.id].pendingRefresh || owned.catalogMetadataVersion !== 1)) queue.push(current.id)
+        if (!current.off && (reset || refresh || emptyCheckDue || nextEntries[current.id].pendingRefresh || owned.catalogMetadataVersion !== 1)) queue.push(current.id)
       }
-      for (const [id, wanted] of remaining) {
+      for (const [id, wanted] of reset ? [] : remaining) {
         const { keyId, groupName, balance, ...connection } = wanted
         // A stable website fragment keeps Magpie's automatic duplicate-provider
         // folding from combining different group Keys with numbered names.
@@ -232,10 +261,19 @@ export class NativeProviderSync {
       if (changed) writeConfig(this.path, before, { ...before.value, providers })
       migrationRequired = ledger.migrationRequired || this.accounts.native.migrationRequired
       this.store.write({ ...ledger, ...scope, entries: nextEntries, migrationRequired })
+      failureEntries = nextEntries
+      failureScope = !clear
       pending = { failures, migrationRequired, providers: [] }
+      const previousProviders = new Map(this.accounts.native.providers.map(provider => [provider.id, provider]))
       this.accounts.setNativeState(pending)
-      targets = { entries: nextEntries, providers, queue, iconQueue }
+      targets = { entries: nextEntries, providers, queue, iconQueue, previousProviders }
     } finally { release() }
+
+    const describeHostFailure = (id, code, message) => {
+      let current = null
+      try { current = readConfig(this.path).value.providers?.find(item => item.id === id) || null } catch {}
+      return describeFailure(id, code, message, current || targets.providers.find(item => item.id === id), current)
+    }
 
     for (const id of targets.iconQueue) {
       this.session.assertOwnership(owner)
@@ -262,7 +300,7 @@ export class NativeProviderSync {
       } catch (error) {
         this.session.assertOwnership(owner)
         signal?.throwIfAborted()
-        pending.failures.push({ id, code: "PLUGIN_NATIVE_ICON_FAILED", message: "供应商图标同步未完成，请点击立即同步重试" })
+        pending.failures.push(describeHostFailure(id, "PLUGIN_NATIVE_ICON_FAILED", "供应商图标同步未完成"))
       }
     }
 
@@ -287,7 +325,7 @@ export class NativeProviderSync {
       } catch {
         this.session.assertOwnership(owner)
         signal?.throwIfAborted()
-        pending.failures.push({ id, code: "PLUGIN_NATIVE_REFRESH_FAILED", message: `「${targets.entries[id].groupName}」分组的模型获取未完成，请点击立即同步重试` })
+        pending.failures.push(describeHostFailure(id, "PLUGIN_NATIVE_REFRESH_FAILED", "模型获取未完成，请重试同步"))
       }
       const unlock = await this.lock(signal)
       try {
@@ -307,24 +345,29 @@ export class NativeProviderSync {
     this.session.assertOwnership(owner)
     for (const [id, entry] of Object.entries(targets.entries)) {
       if (!desiredForCurrent(entry, this.accounts, clear)) continue
+      if (reset && reset.id !== id) {
+        const previous = targets.previousProviders.get(id)
+        if (previous) pending.providers.push(previous)
+        continue
+      }
       try {
         const catalog = entry.emptyCatalogAt ? { models: [] } : await this.host.readProviderCatalog(id)
         this.session.assertOwnership(owner)
         const provider = targets.providers.find(item => item.id === id)
         pending.providers.push({ id, keyId: entry.keyId, groupName: entry.groupName, name: provider?.name || entry.name, off: provider?.off === true, modelCount: catalog.models.length, models: catalog.models, ...(entry.emptyCatalogAt ? { emptyCatalog: true } : {}) })
       } catch {
-        pending.failures.push({ id, code: "PLUGIN_NATIVE_CATALOG_UNAVAILABLE", message: "暂时无法读取模型列表，请点击立即同步重试" })
+        pending.failures.push(describeHostFailure(id, "PLUGIN_NATIVE_CATALOG_UNAVAILABLE", "暂时无法读取模型列表，请重试同步"))
       }
     }
     this.session.assertOwnership(owner)
     const representative = pending.providers.find(item => !item.off && targets.providers.some(provider => provider.id === item.id
       && provider.balanceURL === this.config.origin + this.config.apiPrefix + "/usage"))
-    if (representative) {
+    if (!reset && representative) {
       try { this.migrateTraySelection(representative.id) }
       catch { pending.failures.push({ code: "PLUGIN_TRAY_MIGRATION_FAILED", message: "菜单栏额度选项更新未完成，请在 Magpie 设置中重新选择 NovaFlow 分组" }) }
     }
     this.accounts.setNativeState(pending)
-    return pending
+    return reset ? { ...pending, resetApplied: true } : pending
   }
 
   migrateTraySelection(id) {

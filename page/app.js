@@ -201,9 +201,50 @@ function renderSummary() {
   text.append(detail)
   summary.append(text, button("立即同步", syncNow, "sync-action"))
   root.append(summary)
-  const native = state.accounts?.native
-  for (const failure of native?.failures || []) root.append(el("p", "inline-error", failure.message))
+  const failures = state.accounts?.native?.failures || []
+  if (failures.length) root.append(renderSyncFailures(failures))
   if (pageError) root.append(el("p", "inline-error", `状态刷新失败：${pageError}。当前显示上次读取结果。`), button("重新连接", retryConnection))
+}
+
+function renderSyncFailures(failures) {
+  const list = el("ul", "sync-failures")
+  list.setAttribute("aria-label", "同步失败详情")
+  const byProvider = new Map()
+  for (const failure of failures) {
+    const key = failure.id || failure.code
+    if (!byProvider.has(key)) byProvider.set(key, [])
+    byProvider.get(key).push(failure)
+  }
+  for (const entries of byProvider.values()) {
+    const { groupName, providerName } = entries[0]
+    const item = el("li", "inline-error sync-failure")
+    const description = el("div", "sync-failure-detail")
+    if (groupName) description.append(el("strong", "", groupName))
+    if (providerName && providerName !== groupName) description.append(el("span", "sync-failure-provider", providerName))
+    description.append(el("p", "", [...new Set(entries.map(entry => entry.message))].join(" · ")))
+    item.append(description)
+    const reset = entries.find(entry => entry.resetRevision)
+    if (reset) {
+      const action = button("重置", () => confirmProviderReset(reset), "secondary")
+      action.setAttribute("aria-label", `重置 ${providerName || groupName}`)
+      item.append(action)
+    }
+    list.append(item)
+  }
+  return list
+}
+
+function confirmProviderReset(failure) {
+  if (busy || resourceLoading) return
+  const body = el("div"), label = failure.providerName || failure.groupName
+  const confirm = button("确认重置", async () => {
+    const response = await run("reset-provider", { providerId: failure.id, revision: failure.resetRevision }, null)
+    if (!response) return
+    closeDialog()
+    toast(response.result.modelSyncFailed ? "连接已重置，模型同步仍需重试" : "分组连接已重置")
+  }, "primary")
+  body.append(el("p", "", `将「${label}」恢复为 NovaFlow 默认连接。手动添加的密钥、自定义地址和请求设置会被清除。`), confirm)
+  modal("重置分组配置", body)
 }
 
 function installButton(item) {
@@ -556,6 +597,7 @@ function renderLoginSetup(setup) {
   const failed = stage === "sync_error" || stage === "config_error"
   const settled = failed || stage === "done"
   const imageNote = state.defaults?.results?.find(item => item.id === "imageGen" && item.status === "skipped")?.message
+  const syncFailures = stage === "sync_error" ? state.accounts?.native?.failures || [] : []
   let detail = ""
   if (stage === "config" && state.defaults?.status === "running") detail = ({
     agentModels: "正在选择 Agent 的默认模型…",
@@ -566,8 +608,8 @@ function renderLoginSetup(setup) {
     hostUpdates: "正在设置每日版和自动更新…",
   })[state.defaults.currentTask] || "正在初始化 Magpie 配置…"
   if (stage === "config_error") detail = state.defaults?.results?.filter(item => item.status === "failed").map(item => item.message).join(" · ")
-  if (stage === "sync_error") detail = state.accounts?.native?.failures?.[0]?.message || state.sync?.errorCode || "账户数据未完全同步，请检查网络后重试。"
-  const view = JSON.stringify([id, stage, busy, pageError, imageNote, detail])
+  if (stage === "sync_error" && !syncFailures.length) detail = state.sync?.errorCode || "账户数据未完全同步，请检查网络后重试。"
+  const view = JSON.stringify([id, stage, busy, pageError, imageNote, detail, syncFailures])
   if (!setupDialog.open || setupView !== view) {
     const card = el("div", "setup-card"), mark = el("img", "brand-icon")
     mark.src = "logo.png"
@@ -587,6 +629,7 @@ function renderLoginSetup(setup) {
       steps.append(step)
     }
     card.append(mark, title, subtitle, steps)
+    if (syncFailures.length) card.append(renderSyncFailures(syncFailures))
     if (detail) card.append(el("p", failed ? "inline-error" : "setup-note", detail))
     if (settled && imageNote && stage !== "sync_error") card.append(el("p", "setup-note", imageNote))
     if (pageError) card.append(el("p", "inline-error", pageError), button("重新连接", retryConnection))
@@ -725,7 +768,7 @@ function onDialogBackdrop(event) {
 }
 
 document.addEventListener("keydown", event => {
-  if (setupDialog.open && event.key === "Escape") event.preventDefault()
+  if (setupDialog.open && !dialog.open && event.key === "Escape") event.preventDefault()
 })
 setupDialog.addEventListener("cancel", event => event.preventDefault())
 dialog.addEventListener("pointerdown", event => { backdropPressed = event.button === 0 && onDialogBackdrop(event) })

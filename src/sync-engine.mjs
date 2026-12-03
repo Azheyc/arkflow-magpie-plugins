@@ -164,12 +164,15 @@ export class SyncEngine {
     this.timer.unref?.()
   }
 
-  async syncNow(reason = "manual") {
+  async syncNow(reason = "manual", reset = null) {
+    if (reset && this.running) throw Object.assign(new Error("正在同步，请稍后重置分组"), { status: 409 })
     if (this.running) return this.running
     if (this.stopped && reason === "poll") return this.state
     const setup = this.session.projection().setup
-    this.running = this.runOnce(reason).then(async result => {
-      if (setup && ["sync", "config"].includes(setup.stage)) await this.finishLoginSetup(setup, result)
+    this.running = this.runOnce(reason, reset).then(async result => {
+      if (setup && (["sync", "config"].includes(setup.stage) || (setup.stage === "sync_error" && result.resetApplied && result.status === "ready"))) {
+        await this.finishLoginSetup(setup, result)
+      }
       return result
     }).finally(() => {
       this.running = null
@@ -205,7 +208,7 @@ export class SyncEngine {
     }
   }
 
-  async runOnce(reason) {
+  async runOnce(reason, reset) {
     if (this.session.projection().status !== "authenticated") {
       this.state.status = "wait_connection"
       this.state.errorCode = ""
@@ -221,8 +224,8 @@ export class SyncEngine {
     this.state.errorCode = ""
     this.state.requestId = ""
     try {
-      let snapshot = await this.session.withAccess((access) => this.api.sync(access, this.state.revision, signal), { signal })
-      let unchanged = snapshot?.not_modified === true || snapshot?.not_modified === undefined && snapshot?.revision === this.state.revision
+      let snapshot = await this.session.withAccess((access) => this.api.sync(access, reset ? "" : this.state.revision, signal), { signal })
+      let unchanged = !reset && (snapshot?.not_modified === true || snapshot?.not_modified === undefined && snapshot?.revision === this.state.revision)
       if (unchanged && retryComponents) {
         // Request a complete snapshot when a prior component needs recovery.
         snapshot = await this.session.withAccess((access) => this.api.sync(access, "", signal), { signal })
@@ -269,12 +272,16 @@ export class SyncEngine {
       const components = { keys: "pending", settings: "pending", skills: "pending" }
       const failures = []
       let credentialProjection
+      let resetApplied = false
+      let resetStale = false
       try {
         credentialProjection = await this.credentials.load({ snapshot, signal })
-        const native = await this.nativeProviders?.reconcile({ signal, refresh: ["native", "page", "manual", "models", "login"].includes(reason) })
+        const native = await this.nativeProviders?.reconcile({ signal, refresh: ["native", "page", "manual", "models", "login"].includes(reason), ...(reset ? { reset } : {}) })
+        resetApplied = native?.resetApplied === true
         if (native?.failures?.length) throw Object.assign(new Error(native.failures[0].message), { code: native.failures[0].code })
         components.keys = "success"
       } catch (error) {
+        resetStale = error.code === "PLUGIN_NATIVE_RESET_STALE"
         if (error.code === "PLUGIN_KEY_REVISION_CONFLICT") {
           this.state.revision = ""
           throw error
@@ -321,7 +328,7 @@ export class SyncEngine {
         reason,
       })
       await this.sendReceipt(failures, signal)
-      return this.projection()
+      return { ...this.projection(), ...(reset ? { resetApplied, resetStale } : {}) }
     } catch (error) {
       if (generation !== this.session.generation || signal.aborted || error.code === "PLUGIN_SESSION_CHANGED") return this.projection()
       this.failures++
