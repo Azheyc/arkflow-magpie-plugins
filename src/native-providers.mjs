@@ -68,6 +68,8 @@ function connectionFor(config, row) {
   const gpt = /(?:^|[^a-z])(?:chat)?gpt(?![a-z])/.test(group)
   if (claude && !gpt) return { ...base, anthropic: root, baseAPI: "anthropic" }
   if (gpt && !claude) return { ...base, responses: root + "/v1", baseAPI: "responses" }
+  const gemini = String(row.platform || "").toLowerCase() === "gemini" || /(?:^|[^a-z])gemini(?![a-z])/.test(group)
+  if (gemini && !gpt && !claude) return { ...base, chat: root + "/v1", responses: root + "/v1", gemini: root + "/v1beta", baseAPI: "gemini" }
   return { ...base, chat: root + "/v1", responses: root + "/v1", baseAPI: "responses" }
 }
 
@@ -275,7 +277,9 @@ export class NativeProviderSync {
         } catch (error) {
           this.session.assertOwnership(owner)
           signal?.throwIfAborted()
-          if (error.code !== "PLUGIN_NATIVE_EMPTY_LIST" || error.listURL !== this.config.origin + "/v1/models"
+          const emptyListURL = error.listURL === this.config.origin + "/v1/models"
+            || (!!provider.gemini && error.listURL === provider.gemini + "/models")
+          if (error.code !== "PLUGIN_NATIVE_EMPTY_LIST" || !emptyListURL
             || !await this.api.confirmEmptyModelList(provider.key, signal)) throw error
           emptyCatalogAt = Date.now()
         }
