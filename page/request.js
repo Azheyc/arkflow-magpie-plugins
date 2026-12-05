@@ -15,7 +15,7 @@ globalThis.createNovaFlowPageRequest = ({ token, fetch: send = globalThis.fetch,
         controller.signal.addEventListener("abort", cancel, { once: true })
         if (controller.signal.aborted) cancel()
         timer = setTimeout(() => {
-          controller.abort(Object.assign(new Error(body === undefined ? "读取 NovaFlow 超时，请重新连接" : "操作等待超时，结果可能已保存，请刷新状态后再确认"), { code: "PAGE_REQUEST_TIMEOUT" }))
+          controller.abort(Object.assign(new Error(body === undefined ? "读取 ArkFlow 超时，请重新连接" : "操作等待超时，结果可能已保存，请刷新状态后再确认"), { code: "PAGE_REQUEST_TIMEOUT" }))
         }, body === undefined ? timeoutMs : writeTimeoutMs)
       })
       const work = async () => {
@@ -27,8 +27,8 @@ globalThis.createNovaFlowPageRequest = ({ token, fetch: send = globalThis.fetch,
         })
         let result
         try { result = await response.json() }
-        catch { throw Object.assign(new Error("NovaFlow 返回内容异常，请重新连接"), { code: "PAGE_RESPONSE_INVALID" }) }
-        if (!result || typeof result !== "object") throw Object.assign(new Error("NovaFlow 返回内容异常，请重新连接"), { code: "PAGE_RESPONSE_INVALID" })
+        catch { throw Object.assign(new Error("ArkFlow 返回内容异常，请重新连接"), { code: "PAGE_RESPONSE_INVALID" }) }
+        if (!result || typeof result !== "object") throw Object.assign(new Error("ArkFlow 返回内容异常，请重新连接"), { code: "PAGE_RESPONSE_INVALID" })
         if (!response.ok) {
           if (response.status === 403 && (result.code === "PAGE_TOKEN_INVALID" || result.error === "Missing page command token")) {
             if (reconnecting) throw new Error("本机服务已更新，正在重新连接…")
@@ -44,7 +44,7 @@ globalThis.createNovaFlowPageRequest = ({ token, fetch: send = globalThis.fetch,
               page.replace(url.href)
               throw new Error("本机服务已更新，正在重新连接…")
             }
-            throw new Error("页面连接未恢复，请关闭并重新打开 NovaFlow 插件页。无需退出账户。")
+            throw new Error("页面连接未恢复，请关闭并重新打开 ArkFlow 插件页。无需退出账户。")
           }
           throw Object.assign(new Error(result.error || "操作失败，请重试"), { code: result.code || "", requestId: result.requestId || "" })
         }

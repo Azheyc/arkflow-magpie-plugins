@@ -1,9 +1,9 @@
 import { assertSupportedHost } from "./config.mjs"
 
 function usageConversion(value) {
-  if (!value || typeof value !== "object") return { error: "NovaFlow usage is unavailable", windows: [] }
+  if (!value || typeof value !== "object") return { error: "ArkFlow usage is unavailable", windows: [] }
   const mode = value.account_mode
-  if (mode !== "personal" && mode !== "enterprise") return { error: "NovaFlow identity mode is unavailable", windows: [] }
+  if (mode !== "personal" && mode !== "enterprise") return { error: "ArkFlow identity mode is unavailable", windows: [] }
   const unit = typeof value.unit === "string" && value.unit ? value.unit : ""
   const amount = (number) => {
     const text = number === null || number === undefined ? "unknown" : String(number)
@@ -27,7 +27,7 @@ function usageConversion(value) {
   }
   const wallet = mode === "enterprise" ? value.company : value.personal
   return {
-    plan: mode === "enterprise" ? "NovaFlow Enterprise" : "NovaFlow Personal",
+    plan: mode === "enterprise" ? "ArkFlow Enterprise" : "ArkFlow Personal",
     user: value.display_name || "",
     balance: amount(wallet?.available),
     windows,

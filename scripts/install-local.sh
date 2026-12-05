@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the packed NovaFlow plugin into Magpie from a local tarball.
+# Install the packed ArkFlow plugin into Magpie from a local tarball.
 #
 # Magpie 0.1.2032 accepts a directory (or a single JS file) as a local plugin
 # spec; it does not import a .tgz directly. This script extracts the packed
@@ -46,5 +46,5 @@ tar -xzf "$archive" -C "$target" --strip-components=1
 chmod 700 "$data_root" "$target" 2>/dev/null || true
 
 "$magpie_bin" plugin add "$target"
-printf '\ninstalled NovaFlow plugin %s from %s\n' "$version" "$target"
+printf '\ninstalled ArkFlow plugin %s from %s\n' "$version" "$target"
 printf 'sign in: %s plugin login novaflow\n' "$magpie_bin"

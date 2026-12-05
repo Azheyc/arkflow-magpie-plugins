@@ -167,7 +167,7 @@ export class MagpieHostAdapter {
   }
 
   async run(args, options = {}) {
-    if (this.env.NOVAFLOW_PLUGIN_CLI_CHILD === "1") throw new Error("Nested NovaFlow CLI calls are disabled")
+    if (this.env.NOVAFLOW_PLUGIN_CLI_CHILD === "1") throw new Error("Nested ArkFlow CLI calls are disabled")
     if (!this.magpiePath) throw new Error("Magpie CLI is unavailable")
     return runChild(this.execImpl, this.magpiePath, args, {
       ...options,
@@ -193,7 +193,7 @@ export class MagpieHostAdapter {
 
   async openWebsite() {
     // Sandboxed plugin pages cannot open popups. This command has no caller
-    // URL: it can only open the build's fixed NovaFlow website.
+    // URL: it can only open the build's fixed ArkFlow website.
     const command = this.platform === "darwin" ? "/usr/bin/open" : this.platform === "win32" ? "rundll32.exe" : "xdg-open"
     const args = this.platform === "win32" ? ["url.dll,FileProtocolHandler", PRODUCTION_ORIGIN] : [PRODUCTION_ORIGIN]
     await runChild(this.execImpl, command, args, { env: this.env, timeout: 5_000 })
@@ -204,7 +204,7 @@ export class MagpieHostAdapter {
   }
 
   async openAuthorization(target) {
-    if (!target.startsWith(PRODUCTION_ORIGIN + "/desktop/authorize?request=") || !/^nfda_[\w-]{43}$/.test(target.slice((PRODUCTION_ORIGIN + "/desktop/authorize?request=").length))) throw new Error("Invalid NovaFlow authorization URL")
+    if (!target.startsWith(PRODUCTION_ORIGIN + "/desktop/authorize?request=") || !/^nfda_[\w-]{43}$/.test(target.slice((PRODUCTION_ORIGIN + "/desktop/authorize?request=").length))) throw new Error("Invalid ArkFlow authorization URL")
     await this.openBrowser(target)
   }
 
@@ -376,6 +376,29 @@ export class MagpieHostAdapter {
     if (!enabled.test(await readStatus(["autostart", "on"]))) throw new Error(failed)
   }
 
+  async disableAutomaticRoutingGroups(assertCurrent) {
+    const args = ["group", "auto"]
+    const options = { env: { NO_COLOR: "1" } }
+    const failed = "无法关闭自动创建路由组，请在 Magpie 的路由页面检查后重试。"
+    const readStatus = async () => {
+      const { stdout } = await this.run(args, options).catch(() => { throw new Error(failed) })
+      return /^found groups are (on|off)\b/m.exec(stdout)?.[1]
+    }
+    const current = await readStatus()
+    if (current === "off") return
+    if (current !== "on") throw new Error(failed)
+    assertCurrent()
+    try {
+      await this.run([...args, "off"], options)
+    } catch (error) {
+      if (error.stderr?.includes("take it out, or change it to make it yours, first")) {
+        throw new Error("自定义路由组正在引用自动创建的组。请在 Magpie 的路由页面移除该引用，或将引用的组改为自定义组后重试。")
+      }
+      throw new Error(failed)
+    }
+    if (await readStatus() !== "off") throw new Error(failed)
+  }
+
   async detectedAgents() {
     try {
       return detectedAgentRows((await this.run(["ls"], AGENT_CLI)).stdout)
@@ -432,7 +455,7 @@ export class MagpieHostAdapter {
         failed.push(name)
       }
     }
-    if (failed.length) throw new Error(`未能为以下 Agent 设置 NovaFlow 模型：${failed.join("、")}。请重试或在 Magpie 的 Agent 页面检查。`)
+    if (failed.length) throw new Error(`未能为以下 Agent 设置 ArkFlow 模型：${failed.join("、")}。请重试或在 Magpie 的 Agent 页面检查。`)
     return configured
   }
 

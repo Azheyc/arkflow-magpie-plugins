@@ -46,8 +46,8 @@ try {
     writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
     required("add", "--", "package.json")
   }
-  console.log("novaflow-magpie-plugins: commit version " + target)
+  console.log("ArkFlow for Magpie: commit version " + target)
 } catch (error) {
-  console.error("novaflow-magpie-plugins: " + error.message)
+  console.error("ArkFlow for Magpie: " + error.message)
   process.exitCode = 1
 }

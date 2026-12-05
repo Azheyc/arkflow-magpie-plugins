@@ -61,7 +61,7 @@ export class CredentialLoader {
       const source = snapshot ?? await this.api.sync(access, "", signal)
       if (source?.not_modified === true) throw new Error("Credential snapshot cannot be not-modified on a full read")
       if (!this.hasKeyCatalog(source)) {
-        throw Object.assign(new Error("NovaFlow sync omitted the authorized key catalog"), { code: "PLUGIN_CONTRACT_INCOMPLETE" })
+        throw Object.assign(new Error("ArkFlow sync omitted the authorized key catalog"), { code: "PLUGIN_CONTRACT_INCOMPLETE" })
       }
       const ids = this.keyIdsFromSnapshot(source)
       const expectedRevision = this.revisionFromSnapshot(source)
@@ -76,7 +76,7 @@ export class CredentialLoader {
       let revision = expectedRevision
       for (let offset = 0; offset < ids.length; offset += 100) {
         const result = await this.api.credentialsBatch(access, ids.slice(offset, offset + 100), expectedRevision, signal)
-        if (!Array.isArray(result?.items)) throw new Error("NovaFlow credentials batch has no items array")
+        if (!Array.isArray(result?.items)) throw new Error("ArkFlow credentials batch has no items array")
         items.push(...result.items)
         rejected.push(...(Array.isArray(result?.rejected) ? result.rejected : []))
         if (result.revision) revision = String(result.revision)

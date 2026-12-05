@@ -1,5 +1,5 @@
 #!/bin/bash
-# Remove the locally installed NovaFlow plugin from Magpie, keeping the
+# Remove the locally installed ArkFlow plugin from Magpie, keeping the
 # extracted copy so the exact version can be re-registered without repacking.
 set -euo pipefail
 
@@ -24,4 +24,4 @@ else
 fi
 
 "$magpie_bin" plugin rm "$target" || true
-printf 'removed NovaFlow plugin registration for %s (files kept at %s)\n' "$version" "$target"
+printf 'removed ArkFlow plugin registration for %s (files kept at %s)\n' "$version" "$target"

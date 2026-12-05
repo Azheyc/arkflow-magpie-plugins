@@ -181,12 +181,16 @@ export class ManualInitialization {
     if (automatic) {
       tasks.unshift(["agentModels", async () => {
         const count = await this.configureAgentModels({ assertCurrent })
-        return count ? `已为 ${count} 个 Agent 设置 NovaFlow 模型` : "暂无需要自动设置模型的 Agent"
+        return count ? `已为 ${count} 个 Agent 设置 ArkFlow 模型` : "暂无需要自动设置模型的 Agent"
       }])
       tasks.push(
         ["agentEffort", async () => {
           const count = await this.host.setNewSessionEffortHigh(assertCurrent)
           return count ? `已将 ${count} 个 Agent 的新会话默认思考强度设为高` : "暂无支持高思考强度的 Agent"
+        }],
+        ["automaticRoutingGroups", async () => {
+          await this.host.disableAutomaticRoutingGroups(assertCurrent)
+          return "已关闭自动创建路由组"
         }],
         ["autostart", async () => {
           await this.host.enableAutostart(assertCurrent)

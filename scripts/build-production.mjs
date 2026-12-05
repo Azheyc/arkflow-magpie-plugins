@@ -9,7 +9,7 @@ const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"))
 if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) throw new Error("Expected an explicit package version")
 const origin = "https://www.ycnovaflow.vip"
 const localRoot = join(root, ".local")
-const outputName = `${pkg.name}-${pkg.version}-production`
+const outputName = `arkflow-magpie-plugins-${pkg.version}-production`
 const output = join(localRoot, outputName)
 const staged = `${output}.new`
 const stagedZip = `${staged}.zip`

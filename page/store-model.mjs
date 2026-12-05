@@ -38,6 +38,13 @@ globalThis.NovaFlowStore = (() => {
     return text(category?.name || item.category_name || "未分类")
   }
 
+  function publisherName(item) {
+    if (item.source_kind === "platform" || item.source_kind === "builtin") {
+      if (!item.publisher || /^nova[ -]?flow$/i.test(text(item.publisher).trim())) return "ArkFlow"
+    }
+    return item.publisher || "公司成员"
+  }
+
   function categories(state) {
     const result = [{ id: "all", name: "全部分类" }], seen = new Set()
     const add = (id, name) => {
@@ -80,7 +87,7 @@ globalThis.NovaFlowStore = (() => {
     return source.filter((item) => {
       const status = installation(item, state, local)
       if (!matchesCategory(item, category) || selection === "installed" && !status.isInstalled || selection === "uninstalled" && (status.isInstalled || status.unknown)) return false
-      return [item.display_name, item.description, item.publisher, categoryName(item, state), ...list(item.tags)].map(text).join(" ").toLocaleLowerCase().includes(search)
+      return [item.display_name, item.description, publisherName(item), categoryName(item, state), ...list(item.tags)].map(text).join(" ").toLocaleLowerCase().includes(search)
     })
   }
 
@@ -96,5 +103,5 @@ globalThis.NovaFlowStore = (() => {
     return ({ ready: "已同步", partial: "部分同步失败", syncing: "正在同步", refreshing: "正在更新", failed: "同步失败", error: "同步失败", wait_connection: "等待连接" })[value.status] || "等待同步"
   }
 
-  return { enterprise, companyVisible, localSkills, items, retainedItems, categoryName, categories, installation, filterItems, otherLocalSkills, syncLabel }
+  return { enterprise, companyVisible, localSkills, items, retainedItems, categoryName, publisherName, categories, installation, filterItems, otherLocalSkills, syncLabel }
 })()

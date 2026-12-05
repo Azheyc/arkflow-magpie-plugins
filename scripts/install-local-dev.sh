@@ -24,5 +24,5 @@ else
 fi
 
 "$magpie_bin" plugin add "$target"
-printf '\ninstalled local-development NovaFlow plugin from %s\n' "$target"
+printf '\ninstalled local-development ArkFlow plugin from %s\n' "$target"
 printf 'development package origin: https://www.ycnovaflow.vip\n'

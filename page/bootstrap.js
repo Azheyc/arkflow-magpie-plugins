@@ -42,10 +42,10 @@
       try { history.replaceState(null, "", entry.href) } catch { location.replace(entry.href) }
       target.searchParams.set("nf_host_entry", "1")
       target.searchParams.set("nf_host_attempt", String(attempts))
-      status.textContent = "正在读取 NovaFlow…"
+      status.textContent = "正在读取 ArkFlow…"
       location.assign(target.href)
     } catch {
-      status.textContent = "连接 Magpie 超时，请重新连接；若仍无法打开，请关闭并重新进入 NovaFlow 插件页。"
+      status.textContent = "连接 Magpie 超时，请重新连接；若仍无法打开，请关闭并重新进入 ArkFlow 插件页。"
       fallback.hidden = false
     } finally {
       clearTimeout(timer)

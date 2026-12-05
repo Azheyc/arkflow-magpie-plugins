@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { buildShareablePackage } from "./skill-packages.mjs"
 
-export const bundledSkills = [{ skill_id: "builtin-meeting-actions", slug: "meeting-actions", display_name: "会议行动清单", description: "从会议纪要提取负责人、截止日期和待确认事项。", source_kind: "builtin", current_version: 1, publisher: "NovaFlow", category_id: "builtin:productivity", category_name: "效率工具", file_count: 1 }]
+export const bundledSkills = [{ skill_id: "builtin-meeting-actions", slug: "meeting-actions", display_name: "会议行动清单", description: "从会议纪要提取负责人、截止日期和待确认事项。", source_kind: "builtin", current_version: 1, publisher: "ArkFlow", category_id: "builtin:productivity", category_name: "效率工具", file_count: 1 }]
 
 export async function bundledPackage(id) {
   const skill = bundledSkills.find(item => item.skill_id === id)

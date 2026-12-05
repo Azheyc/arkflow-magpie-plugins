@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { closeSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -10,6 +11,22 @@ const BALANCE_FIELDS = ["balanceURL", "balancePath", "balanceMethod", "balanceTo
 const balanceFingerprint = value => stableId(...BALANCE_FIELDS.map(field => value[field] || ""))
 const RESET_KEEP_FIELDS = ["name", "off", "icon", "iconFrom", "was", "gave", "models", "noModels", "bestInFamily", "freeOnly", "pickedFrom", "delisted"]
 const resetRevision = (owner, provider) => stableId("provider-reset", owner, provider)
+const LEGACY_DEFAULT_ICON_HASHES = [
+  "e703a72d5d2b18f4c7c4158721d0f6e228cd3c5c8bb07986aefcfd5eca4f27b2", // NovaFlow
+  "9e91c6aa3321fe7e9c1e31ac1305877a6707f71ceb6c4df83f75d55a64c2e7e9", // ArkFlow 2.0.15
+  "a663423df91e3f3847885b72e825789a885951b08a25158b84b3432bee8d8819", // ArkFlow 2.0.16
+  "ebc3d944223f176950fda8395152dddadf5f7db2be74d837d64dc17d2e90cb90", // ArkFlow 2.0.17
+]
+
+// Magpie names imported SVG files using the first eight bytes of their hash.
+function isLegacyDefaultIcon(icon) {
+  if (typeof icon !== "string") return false
+  if (LEGACY_DEFAULT_ICON_HASHES.some(hash => icon === `file:${hash.slice(0, 16)}.svg`)) return true
+  const prefix = "data:image/svg+xml;base64,"
+  if (!icon.startsWith(prefix)) return false
+  const hash = createHash("sha256").update(Buffer.from(icon.slice(prefix.length), "base64")).digest("hex")
+  return LEGACY_DEFAULT_ICON_HASHES.includes(hash)
+}
 
 function accountBalance(config, identity, session) {
   const access = session.internalAuth?.()?.access
@@ -59,11 +76,11 @@ function connectionFor(config, row) {
   const declared = new URL(String(row.base_url || config.origin))
   const allowed = config.origin === PRODUCTION_ORIGIN ? PRODUCTION_ORIGIN_ALIASES : [config.origin]
   if (!allowed.includes(declared.origin) || declared.username || declared.password) {
-    throw failure("PLUGIN_NATIVE_ORIGIN_INVALID", "授权 Key 的地址不是当前 NovaFlow 服务地址")
+    throw failure("PLUGIN_NATIVE_ORIGIN_INVALID", "授权 Key 的地址不是当前 ArkFlow 服务地址")
   }
   const root = config.origin
   const base = { key: row.key, chat: "", responses: "", anthropic: "", gemini: "", decide: "", baseAPI: "" }
-  // NovaFlow can report platform=openai for every family, including Claude.
+  // ArkFlow can report platform=openai for every family, including Claude.
   // Use the server's group name, never the user's editable provider or Key name.
   const group = String(row.group_name || "").normalize("NFKC").toLowerCase()
   const claude = /(?:^|[^a-z])claude(?![a-z])/.test(group)
@@ -103,7 +120,7 @@ export class NativeProviderSync {
         await delay(25, undefined, { signal })
       }
     }
-    throw failure("PLUGIN_NATIVE_CONFIG_BUSY", "另一个 NovaFlow 同步正在保存供应商，请稍后重试")
+    throw failure("PLUGIN_NATIVE_CONFIG_BUSY", "另一个 ArkFlow 同步正在保存供应商，请稍后重试")
   }
 
   reconcile(options = {}) {
@@ -124,7 +141,7 @@ export class NativeProviderSync {
       this.session.assertOwnership(owner)
       signal?.throwIfAborted()
       const identity = this.session.projection()
-      if (!clear && identity.status !== "authenticated") throw failure("PLUGIN_SESSION_CHANGED", "请先登录 NovaFlow")
+      if (!clear && identity.status !== "authenticated") throw failure("PLUGIN_SESSION_CHANGED", "请先登录 ArkFlow")
       const before = readConfig(this.path)
       const ledger = this.store.read()
       if (foreignOnly && ledger.userId === String(identity.userId) && ledger.origin === this.config.origin) return this.accounts.native
@@ -152,7 +169,7 @@ export class NativeProviderSync {
       for (const row of clear ? [] : this.accounts.rows.values()) {
         const id = nativeProviderId(this.config.origin, identity.userId, row.key_id)
         const group = String(row.group_name || row.group_id || "未分组")
-        const name = group + "·NovaFlow" + (names.get(group) > 1 ? "·" + String(row.display_name || row.key_id) : "")
+        const name = group + "·ArkFlow" + (names.get(group) > 1 ? "·" + String(row.display_name || row.key_id) : "")
         try {
           desired.set(id, { id, name, ...connectionFor(this.config, row), balance, keyId: String(row.key_id), groupName: group })
         } catch (error) {
@@ -223,7 +240,8 @@ export class NativeProviderSync {
         providers.push(next)
         const newFingerprint = fingerprint(next)
         const connectionChanged = fingerprint(current) !== newFingerprint
-        const needsIcon = !!this.icon && !owned.iconInitialized && (!current.icon || current.icon === "generic" || current.icon === this.icon)
+        const needsIcon = !!this.icon && (isLegacyDefaultIcon(current.icon)
+          || !owned.iconInitialized && (!current.icon || current.icon === "generic" || current.icon === this.icon))
         nextEntries[current.id] = {
           ...owned, keyId, groupName, name: wanted.name,
           fingerprints: reset ? [newFingerprint] : [...new Set([fingerprint(current), newFingerprint])],
@@ -284,7 +302,7 @@ export class NativeProviderSync {
         const current = readConfig(this.path).value.providers?.find(item => item.id === id)
         const entry = this.store.read().entries?.[id]
         if (!current || !entry?.fingerprints?.includes(fingerprint(current))) continue
-        if (!current.icon || current.icon === "generic" || current.icon === this.icon) {
+        if (!current.icon || current.icon === "generic" || current.icon === this.icon || isLegacyDefaultIcon(current.icon)) {
           await this.host.syncProviderIcon(id, signal)
         }
         this.session.assertOwnership(owner)
@@ -364,7 +382,7 @@ export class NativeProviderSync {
       && provider.balanceURL === this.config.origin + this.config.apiPrefix + "/usage"))
     if (!reset && representative) {
       try { this.migrateTraySelection(representative.id) }
-      catch { pending.failures.push({ code: "PLUGIN_TRAY_MIGRATION_FAILED", message: "菜单栏额度选项更新未完成，请在 Magpie 设置中重新选择 NovaFlow 分组" }) }
+      catch { pending.failures.push({ code: "PLUGIN_TRAY_MIGRATION_FAILED", message: "菜单栏额度选项更新未完成，请在 Magpie 设置中重新选择 ArkFlow 分组" }) }
     }
     this.accounts.setNativeState(pending)
     return reset ? { ...pending, resetApplied: true } : pending

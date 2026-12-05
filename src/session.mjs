@@ -36,7 +36,7 @@ export class SessionManager {
   persist() {
     if (JSON.stringify(this.store.read()) !== this.savedState) {
       this.reload()
-      throw Object.assign(new Error("NovaFlow session changed before saving"), { code: "PLUGIN_SESSION_CHANGED" })
+      throw Object.assign(new Error("ArkFlow session changed before saving"), { code: "PLUGIN_SESSION_CHANGED" })
     }
     this.state.generation = this.generation
     this.state.sessionRevision = randomId()
@@ -68,7 +68,7 @@ export class SessionManager {
   assertOwnership(owner) {
     this.reload()
     if (owner !== this.ownership()) {
-      throw Object.assign(new Error("NovaFlow session changed; retry with the current account"), { code: "PLUGIN_SESSION_CHANGED" })
+      throw Object.assign(new Error("ArkFlow session changed; retry with the current account"), { code: "PLUGIN_SESSION_CHANGED" })
     }
   }
 
@@ -110,11 +110,11 @@ export class SessionManager {
     // Provider credentials enter the same session boundary as token pairs.
     const access = result?.access_token ?? result?.access
     const refresh = result?.refresh_token ?? result?.refresh
-    if (!access || !refresh) throw new Error("NovaFlow login returned no token pair")
+    if (!access || !refresh) throw new Error("ArkFlow login returned no token pair")
     const bootstrap = await this.api.bootstrap(access, signal)
     signal?.throwIfAborted()
     if (!bootstrap || bootstrap.schema_version !== 1) {
-      throw Object.assign(new Error("NovaFlow contract schema is unsupported"), { code: "PLUGIN_SCHEMA_UNSUPPORTED" })
+      throw Object.assign(new Error("ArkFlow contract schema is unsupported"), { code: "PLUGIN_SCHEMA_UNSUPPORTED" })
     }
     if (owner !== undefined) this.assertOwnership(owner)
     else this.reload()
@@ -167,19 +167,19 @@ export class SessionManager {
   async activateAuth(auth) {
     this.reload()
     if (!auth || auth.type !== "oauth" || !auth.access || !auth.refresh) {
-      throw Object.assign(new Error("Sign in to NovaFlow in Magpie"), { signIn: "expired" })
+      throw Object.assign(new Error("Sign in to ArkFlow in Magpie"), { signIn: "expired" })
     }
-    // Magpie shows the provider's display name as accountId. NovaFlow's
+    // Magpie shows the provider's display name as accountId. ArkFlow's
     // stable identity travels beside it in uid, so a UI label change never
     // looks like a different account and invalidates an in-flight sync.
     // Accounts saved before uid existed are matched by their token pair.
     const sameSecret = this.state.access === auth.access || this.state.refresh === auth.refresh
     const accountId = String(auth.uid || (sameSecret ? this.state.accountId : "") || stableId(auth.access).slice(0, 24))
     if (this.state.localLogout && (sameSecret || this.state.loggedOutCredential === stableId(auth.access, auth.refresh))) {
-      throw Object.assign(new Error("NovaFlow was signed out here; sign in again in Magpie"), { signIn: "expired" })
+      throw Object.assign(new Error("ArkFlow was signed out here; sign in again in Magpie"), { signIn: "expired" })
     }
     if (this.state.supersededCredentials?.includes(stableId(auth.access, auth.refresh))) {
-      throw Object.assign(new Error("NovaFlow credentials were replaced; use the current sign-in"), { code: "PLUGIN_SESSION_CHANGED" })
+      throw Object.assign(new Error("ArkFlow credentials were replaced; use the current sign-in"), { code: "PLUGIN_SESSION_CHANGED" })
     }
     if (
       this.state.status === "authenticated"
@@ -221,7 +221,7 @@ export class SessionManager {
   async ensureFresh({ force = false, signal } = {}) {
     this.reload()
     if (this.state.status !== "authenticated") {
-      throw Object.assign(new Error("Sign in to NovaFlow in Magpie"), { signIn: "expired" })
+      throw Object.assign(new Error("Sign in to ArkFlow in Magpie"), { signIn: "expired" })
     }
     if (!force && !this.isDue()) return this.state.access
     const refresh = this.state.refresh
@@ -230,7 +230,7 @@ export class SessionManager {
     if (this.refreshing.has(key)) return this.refreshing.get(key)
     const promise = this.api.refresh(refresh).then((tokens) => {
       this.assertOwnership(owner)
-      if (!tokens?.access_token || !tokens?.refresh_token) throw new Error("NovaFlow refresh returned an incomplete token pair")
+      if (!tokens?.access_token || !tokens?.refresh_token) throw new Error("ArkFlow refresh returned an incomplete token pair")
       this.state.access = tokens.access_token
       this.state.refresh = tokens.refresh_token
       this.state.expiresAt = tokens.refresh_token_rotation === "none" && tokens.expires_in === null ? 0 : this.now() + Number(tokens.expires_in ?? 7200) * 1000
@@ -248,7 +248,7 @@ export class SessionManager {
         this.state.lastError = error.message
         this.persist()
         this.emit("expired")
-        throw Object.assign(new Error("NovaFlow sign-in expired; sign in again"), { signIn: "expired", cause: error })
+        throw Object.assign(new Error("ArkFlow sign-in expired; sign in again"), { signIn: "expired", cause: error })
       }
       throw error
     }).finally(() => {
@@ -326,7 +326,7 @@ export class SessionManager {
     return { ok: true, synced: true }
   }
 
-  revoke(reason = "NovaFlow access was revoked") {
+  revoke(reason = "ArkFlow access was revoked") {
     this.reload()
     this.generation++
     this.state = {

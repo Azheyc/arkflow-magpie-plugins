@@ -1,7 +1,6 @@
 /* Theme bridge values take precedence; fallback tokens match Magpie app.css:2-91. */
 :root {
   color-scheme: light;
-  --logo-filter: invert(1);
   --fallback-bg: #f4f4f6;
   --fallback-card: #ffffff;
   --fallback-card-2: #f9f9fb;
@@ -47,7 +46,6 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --logo-filter: none;
     color-scheme: dark;
     --fallback-bg: #1a1a1e;
     --fallback-card: #232327;
@@ -71,7 +69,6 @@
   }
 }
 :root[data-theme="dark"] {
-  --logo-filter: none;
   color-scheme: dark;
   --fallback-bg: #1a1a1e;
   --fallback-card: #232327;
@@ -117,7 +114,7 @@ input[type="checkbox"] { width: 14px; height: 14px; margin: 0; flex: none; accen
 .page-header, .identity, .account-summary, .summary-main, .summary-detail, .section-heading, .actions, .group-heading, .row, .dialog-heading, .check-row { display: flex; align-items: center; }
 .page-header { justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .identity { gap: 10px; min-width: 0; }
-.brand-icon { width: 36px; height: 36px; object-fit: contain; filter: var(--logo-filter); flex: none; }
+.brand-icon { width: 36px; height: 36px; object-fit: contain; flex: none; }
 .identity-subtitle { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .account-summary { gap: 8px; min-width: 0; }
 .account-text { display: grid; gap: 2px; text-align: right; min-width: 0; }

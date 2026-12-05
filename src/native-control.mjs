@@ -22,7 +22,7 @@ const OPERATIONS = new Set([
 ])
 
 function capability(session, name, message) {
-  authenticated(session, "请先连接 NovaFlow")
+  authenticated(session, "请先连接 ArkFlow")
   if (session.projection().accountMode === "enterprise" && session.projection().capabilities?.[name] === true) return
   throw Object.assign(new Error(message), { code: "PLUGIN_CAPABILITY_DENIED", status: 403 })
 }
@@ -86,7 +86,7 @@ export function createNativeControl({
 
   async function command({ operation, payload = {}, auth = null } = {}) {
     if (!OPERATIONS.has(operation)) {
-      throw Object.assign(new Error("Unknown NovaFlow native command"), {
+      throw Object.assign(new Error("Unknown ArkFlow native command"), {
         code: "PLUGIN_COMMAND_UNKNOWN",
         status: 400,
       })
@@ -94,14 +94,14 @@ export function createNativeControl({
     if (auth) await session.activateAuth(auth)
     switch (operation) {
       case "login":
-        if (Object.keys(payload).length) throw Object.assign(new Error("请使用浏览器登录 NovaFlow"), { code: "PLUGIN_BROWSER_LOGIN_REQUIRED", status: 400 })
+        if (Object.keys(payload).length) throw Object.assign(new Error("请使用浏览器登录 ArkFlow"), { code: "PLUGIN_BROWSER_LOGIN_REQUIRED", status: 400 })
         await login.start(); return state()
       case "cancel-login": login.cancel(); return state()
       case "status":
         return state()
       case "finish-setup":
       case "retry-setup": {
-        authenticated(session, "请先登录 NovaFlow")
+        authenticated(session, "请先登录 ArkFlow")
         const setup = session.projection().setup
         const retry = operation === "retry-setup"
         const allowed = retry ? ["sync_error", "config_error"] : ["done", "sync_error", "config_error"]
@@ -129,7 +129,7 @@ export function createNativeControl({
         return state()
       }
       case "reset-provider": {
-        authenticated(session, "请先登录 NovaFlow")
+        authenticated(session, "请先登录 ArkFlow")
         const { providerId: id, revision } = payload
         if (typeof id !== "string" || !/^novaflow-key-[a-f0-9]{20}$/.test(id) || typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision)) {
           throw Object.assign(new Error("请从同步失败列表重新选择分组"), { status: 400 })
@@ -139,7 +139,7 @@ export function createNativeControl({
         return { state: state(), result: { modelSyncFailed: result.accounts.native.failures.some(item => item.id === id) } }
       }
       case "skill-store":
-        authenticated(session, "Sign in to NovaFlow before opening the skill store")
+        authenticated(session, "Sign in to ArkFlow before opening the skill store")
         capability(session, "company_skills", "The company store requires an active enterprise account")
         await skills.refreshStore()
         return state()
@@ -148,7 +148,7 @@ export function createNativeControl({
           const { skill, version } = await bundledPackage(payload.skillId)
           return { skill, versions: [version] }
         }
-        authenticated(session, "Sign in to NovaFlow before opening a skill")
+        authenticated(session, "Sign in to ArkFlow before opening a skill")
         capability(session, "company_skills", "The company store requires an active enterprise account")
         if (String(payload.sourceKind ?? "") !== "company") throw Object.assign(new Error("Platform skill recommendations have been retired"), { code: "PLUGIN_CAPABILITY_DENIED", status: 403 })
         return skills.storeDetail({
@@ -161,7 +161,7 @@ export function createNativeControl({
           if (entry.registration !== "registered") throw new Error(entry.registrationError?.message || "技能登记失败")
           return state()
         }
-        authenticated(session, "Sign in to NovaFlow before installing a skill")
+        authenticated(session, "Sign in to ArkFlow before installing a skill")
         const sourceKind = String(payload.sourceKind ?? "")
         capability(session, "company_skills", "Company skills require an active enterprise account")
         if (sourceKind !== "company") throw Object.assign(new Error("Platform skill recommendations have been retired"), { code: "PLUGIN_CAPABILITY_DENIED", status: 403 })
@@ -178,7 +178,7 @@ export function createNativeControl({
         return state()
       }
       case "enterprise-guide":
-        authenticated(session, "请先连接 NovaFlow")
+        authenticated(session, "请先连接 ArkFlow")
         await host.openEnterpriseGuide()
         return { opened: true }
       case "local-skills":
@@ -224,7 +224,7 @@ export function createNativeControl({
         await nativeProviders?.clear()
         if (forgetHostAuth) await forgetHostAuth()
         accounts.disposeOwnedOnly()
-        sync.stop("NovaFlow signed out")
+        sync.stop("ArkFlow signed out")
         return { result, state: state() }
       }
     }

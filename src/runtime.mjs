@@ -20,7 +20,7 @@ let initializing = null
 function hostDirectory(input) {
   const directory = input?.directory
   if (typeof directory !== "string" || !directory) {
-    throw new Error("Magpie did not provide input.directory; refusing to write private NovaFlow state")
+    throw new Error("Magpie did not provide input.directory; refusing to write private ArkFlow state")
   }
   return directory
 }
@@ -47,7 +47,7 @@ export async function getRuntime(input, options = {}) {
 }
 
 async function initializeRuntime(input, options = {}) {
-  if (process.env.NOVAFLOW_PLUGIN_CLI_CHILD === "1") throw new Error("NovaFlow runtime is disabled in CLI children")
+  if (process.env.NOVAFLOW_PLUGIN_CLI_CHILD === "1") throw new Error("ArkFlow runtime is disabled in CLI children")
   if (singleton) {
     singleton.attachInput(input)
     return singleton
@@ -198,7 +198,7 @@ async function initializeRuntime(input, options = {}) {
         diagnostics.errorCode = String(error?.code || "SERVICE_START_FAILED")
         runtime.serviceError = diagnostics.errorCode
         diagnostics.recoveryCount++
-        console.error("novaflow-magpie-plugins: page service unavailable: " + diagnostics.errorCode)
+        console.error("ArkFlow for Magpie: page service unavailable: " + diagnostics.errorCode)
         if (!stopped) {
           retryTimer = setTimeout(() => void runtime.start(), Math.min(30_000, 2000 * diagnostics.recoveryCount))
           retryTimer.unref?.()
@@ -231,7 +231,7 @@ async function initializeRuntime(input, options = {}) {
     hostVersion,
     report: (event, details) => {
       if (process.env.NOVAFLOW_PLUGIN_DIAGNOSTICS === "1") {
-        console.error("novaflow-magpie-plugins: " + JSON.stringify({ event, ...details }))
+        console.error("ArkFlow for Magpie: " + JSON.stringify({ event, ...details }))
       }
     },
   })
@@ -251,7 +251,7 @@ async function initializeRuntime(input, options = {}) {
       sync.start()
       return
     }
-    sync.stop("NovaFlow session is no longer usable")
+    sync.stop("ArkFlow session is no longer usable")
     void nativeProviders.clear().catch(() => { runtime.nativeCleanupFailed = true })
   })
   // Page startup and the host hook return must not wait for filesystem

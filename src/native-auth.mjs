@@ -37,7 +37,7 @@ export function browserLogin({ api, config, session, host }) {
         signal.throwIfAborted()
         if (!/^nfds_[\w-]{43}$/.test(grant.access_token) || !/^nfdr_[\w-]{43}$/.test(grant.refresh_token) || !/^nfdev_[\w-]{43}$/.test(grant.session_id)) throw new Error("Invalid grant")
         await session.acceptLogin(grant, { owner: attempt.owner, signal })
-        res.end("NovaFlow 已连接。请返回 Magpie。")
+        res.end("ArkFlow 已连接。请返回 Magpie。")
       } catch {
         if (grant?.access_token) void api.revoke(grant.access_token).catch(() => {})
         if (current === attempt) failure = "授权未完成，请重新登录。"

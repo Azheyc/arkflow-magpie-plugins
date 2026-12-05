@@ -26,14 +26,16 @@ function errorMessage(payload, status) {
   if (reason === "SKILL_VERSION_CONFLICT") return "技能版本或分享内容已变化，请刷新后重新选择"
   if (reason === "SKILL_PACKAGE_INVALID" && Object.hasOwn(fields, payload?.metadata?.field)) return fields[payload.metadata.field]
   if (reason === "SKILL_CATEGORY_INVALID" || reason === "SKILL_CATEGORY_NOT_FOUND") return "公司分类已变化，请刷新技能商店后重新选择分类"
-  return typeof payload?.message === "string" && payload.message ? payload.message : `NovaFlow returned HTTP ${status}`
+  return typeof payload?.message === "string" && payload.message
+    ? payload.message.replace(/(?<![\w./-])nova[ -]?flow(?![\w./-])/gi, "ArkFlow")
+    : `ArkFlow returned HTTP ${status}`
 }
 
 async function limitedBytes(response, limit) {
   const declared = Number(response.headers.get("content-length"))
   if (Number.isFinite(declared) && declared > limit) {
     await response.body?.cancel().catch(() => {})
-    throw new ApiError("NovaFlow response exceeds the size limit", { status: response.status, code: "RESPONSE_TOO_LARGE" })
+    throw new ApiError("ArkFlow response exceeds the size limit", { status: response.status, code: "RESPONSE_TOO_LARGE" })
   }
   if (!response.body) return new Uint8Array()
   const reader = response.body.getReader()
@@ -44,7 +46,7 @@ async function limitedBytes(response, limit) {
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > limit) throw new ApiError("NovaFlow response exceeds the size limit", { status: response.status, code: "RESPONSE_TOO_LARGE" })
+      if (size > limit) throw new ApiError("ArkFlow response exceeds the size limit", { status: response.status, code: "RESPONSE_TOO_LARGE" })
       chunks.push(value)
     }
   } finally {
@@ -96,9 +98,9 @@ export class ApiClient {
   } = {}) {
     if (!path.startsWith("/")) throw new Error("API path must be absolute under the fixed origin")
     const allowed = allowedPath(path)
-    if (!allowed) throw new Error("API path is outside NovaFlow's plugin contract")
+    if (!allowed) throw new Error("API path is outside ArkFlow's plugin contract")
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(new Error("NovaFlow request timed out")), timeoutMs)
+    const timer = setTimeout(() => controller.abort(new Error("ArkFlow request timed out")), timeoutMs)
     const abort = () => controller.abort(signal.reason)
     signal?.addEventListener("abort", abort, { once: true })
     try {
@@ -115,7 +117,7 @@ export class ApiClient {
         target.origin !== this.config.origin
         || !allowedPath(target.pathname)
       ) {
-        throw new Error("API path normalized outside NovaFlow's plugin contract")
+        throw new Error("API path normalized outside ArkFlow's plugin contract")
       }
       const response = await this.fetchImpl(target.href, {
         method,
@@ -146,11 +148,11 @@ export class ApiClient {
       try {
         payload = JSON.parse(new TextDecoder().decode(bytes))
       } catch (cause) {
-        throw new ApiError("NovaFlow returned invalid JSON", { status: response.status, code: "INVALID_JSON", cause })
+        throw new ApiError("ArkFlow returned invalid JSON", { status: response.status, code: "INVALID_JSON", cause })
       }
       if (payload && typeof payload === "object" && Object.hasOwn(payload, "code") && Object.hasOwn(payload, "data")) {
         if (payload.code !== 0) {
-          throw new ApiError(payload.message || "NovaFlow request failed", {
+          throw new ApiError(errorMessage(payload, response.status), {
             status: response.status,
             code: typeof payload.reason === "string" ? payload.reason : String(payload.code),
             requestId: requestIdOf(payload.metadata),
@@ -161,8 +163,8 @@ export class ApiClient {
       return payload
     } catch (error) {
       if (error instanceof ApiError) throw error
-      if (controller.signal.aborted) throw new ApiError("NovaFlow request failed or timed out", { code: "NETWORK_TIMEOUT", cause: error })
-      throw new ApiError("NovaFlow request failed", { code: "NETWORK", cause: error })
+      if (controller.signal.aborted) throw new ApiError("ArkFlow request failed or timed out", { code: "NETWORK_TIMEOUT", cause: error })
+      throw new ApiError("ArkFlow request failed", { code: "NETWORK", cause: error })
     } finally {
       clearTimeout(timer)
       signal?.removeEventListener("abort", abort)

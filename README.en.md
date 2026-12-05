@@ -1,27 +1,29 @@
-# NovaFlow for Magpie 2.0.13
+# ArkFlow for Magpie 2.0.18
 
-Use NovaFlow group models, bundled skills and company skills in stock Magpie. Magpie 0.1.5235 or newer is recommended.
+Use ArkFlow group models, bundled skills and company skills in stock Magpie. Magpie 0.1.5235 or newer is recommended.
 
 ## Installation and sign-in
 
-1. Extract `novaflow-magpie-plugins-2.0.13-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
-2. Open NovaFlow in the sidebar and choose **Sign in to NovaFlow**. Sign in and confirm in your system browser. If the browser does not open, copy the pending authorization link into a browser on the same computer. Users upgrading from 1.7.1 authorize once again.
+1. Extract `arkflow-magpie-plugins-2.0.18-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
+2. Open ArkFlow in the sidebar and choose **Sign in to ArkFlow**. Sign in and confirm in your system browser. If the browser does not open, copy the pending authorization link into a browser on the same computer. Users upgrading from 1.7.1 authorize once again.
 3. Return to Magpie to see progress. The plugin syncs models and skills, then sets up image generation. Select **Done** to enter the plugin. Each authorized model key gets a native provider. Group names marked Claude use Anthropic Messages, and those marked GPT use OpenAI Responses. Other groups, including groups marked with both names, use Chat Completions and Responses. Model selection, image/video configuration and inference use Magpie’s native settings. If no groups are available, check your platform account permissions.
 
-The plugin connects to [NovaFlow](https://www.ycnovaflow.vip) and stores the account grant in its private directory. Signing out revokes this login and clears owned connections. Manually customized connections can produce a conflict. Installed skills remain in the Library.
+The plugin connects to [ArkFlow](https://www.ycnovaflow.vip) and stores the account grant in its private directory. Signing out revokes this login and clears owned connections. Manually customized connections can produce a conflict. Installed skills remain in the Library.
+
+Upgrades keep your sign-in, skills, and model references. Sync updates plugin-generated provider names and the previous default icon to ArkFlow. Magpie may show `novaflow-magpie-plugins` where it displays the npm package name used for updates.
 
 Sync failures list the affected group, provider, and reason. Select **Reset** and confirm to restore that managed provider’s connection and fetch its models. Custom connection settings are removed. The provider’s ID, name, and enabled state are preserved.
 
-After the NovaFlow server enables account group sync, the plugin syncs the model groups available to the account under the same permissions as the desktop app. NovaFlow supplies a plugin credential when a group has no suitable key. Gemini groups prefer the native Gemini API and retain OpenAI-compatible endpoints.
+After the ArkFlow server enables account group sync, the plugin syncs the model groups available to the account under the same permissions as the desktop app. ArkFlow supplies a plugin credential when a group has no suitable key. Gemini groups prefer the native Gemini API and retain OpenAI-compatible endpoints.
 
-On sign-in, setup selects an available NovaFlow GPT Sol model for Codex, Claude Code, and DeepSeek Harness when they have no model selected, preferring stable groups. **Sync now** uses GPT Sol to repair stale NovaFlow model references and keeps the same Sol model when it is still available. Working choices, custom models, and explicitly disconnected agents are preserved.
+On sign-in, setup selects an available ArkFlow GPT Sol model for Codex, Claude Code, and DeepSeek Harness when they have no model selected, preferring stable groups. **Sync now** uses GPT Sol to repair stale ArkFlow model references and keeps the same Sol model when it is still available. Working choices, custom models, and explicitly disconnected agents are preserved.
 
 ## Skills
 
 - **Plugin recommendations** ship in the package and are available offline while signed in. The first bundled skill extracts action items from meeting minutes. Install it into the Library, then choose which agents use it.
-- **Company skills** come from the shared NovaFlow directory. After web, desktop or Magpie publication, company members see the same skill and version on their next sync. Automatic policies install or update the skill. On-demand policies wait for the user. Local edits and naming conflicts are preserved.
-- **Share a local skill** by adding it to Magpie Library, selecting it in the plugin, reviewing its files and confirming. Use **Publish revision** from the existing company skill to update it. Sharing a bundled skill creates an independent company record. Administrators manage categories, availability, policies and terminal reports on the NovaFlow website.
+- **Company skills** come from the shared ArkFlow directory. After web, desktop or Magpie publication, company members see the same skill and version on their next sync. Automatic policies install or update the skill. On-demand policies wait for the user. Local edits and naming conflicts are preserved.
+- **Share a local skill** by adding it to Magpie Library, selecting it in the plugin, reviewing its files and confirming. Use **Publish revision** from the existing company skill to update it. Sharing a bundled skill creates an independent company record. Administrators manage categories, availability, policies and terminal reports on the ArkFlow website.
 
-After each sign-in the plugin links the `magpie-image` MCP and selects `gpt-image-2.6` when available. Setup sets the default effort for new sessions to High where supported, opens Magpie at system login, selects the Daily channel, and enables automatic update checks, downloads and restarts. If the sidebar entry is missing, check that the plugin folder is enabled. Reopen the page or use Reconnect if its local service becomes unavailable.
+After each sign-in the plugin links the `magpie-image` MCP and selects `gpt-image-2.6` when available. Setup sets the default effort for new sessions to High where supported, turns off automatic routing groups, opens Magpie at system login, selects the Daily channel, and enables automatic update checks, downloads and restarts. If the sidebar entry is missing, check that the plugin folder is enabled. Reopen the page or use Reconnect if its local service becomes unavailable.
 
 Community plugin. Attribution and licenses: [LICENSE](LICENSE), [NOTICE](NOTICE), [Magpie styles](docs/MAGPIE-LICENSE). [简体中文](README.md)

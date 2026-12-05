@@ -119,7 +119,7 @@ export class SyncEngine {
   }
 
   resetSession() {
-    this.stop("NovaFlow session changed")
+    this.stop("ArkFlow session changed")
     this.configPayload = null
     this.usage = null
     this.failures = 0
@@ -232,13 +232,13 @@ export class SyncEngine {
         unchanged = false
       }
       if (!unchanged && (!snapshot || snapshot.not_modified || snapshot.schema_version !== 1 || !snapshot.revision)) {
-        throw Object.assign(new Error("NovaFlow sync schema is unsupported"), { code: "PLUGIN_SCHEMA_UNSUPPORTED" })
+        throw Object.assign(new Error("ArkFlow sync schema is unsupported"), { code: "PLUGIN_SCHEMA_UNSUPPORTED" })
       }
       if (generation !== this.session.generation || signal.aborted) throw Object.assign(new Error("Stale sync response"), { code: "SYNC_STALE_RESPONSE" })
       await this.session.withAccess(async (access) => {
         const owner = this.session.ownership?.()
         const bootstrap = await this.api.bootstrap(access, signal)
-        if (bootstrap?.schema_version !== 1) throw Object.assign(new Error("NovaFlow bootstrap schema is unsupported"), { code: "PLUGIN_SCHEMA_UNSUPPORTED" })
+        if (bootstrap?.schema_version !== 1) throw Object.assign(new Error("ArkFlow bootstrap schema is unsupported"), { code: "PLUGIN_SCHEMA_UNSUPPORTED" })
         await this.session.updateBootstrap(bootstrap, { owner })
       }, { signal })
       try {
@@ -377,15 +377,15 @@ export class SyncEngine {
     let cursor = ""
     for (let page = 0; page < 1000; page++) {
       const response = await this.session.withAccess((access) => this.api.skills(access, cursor, signal), { signal })
-      if (!response || !Array.isArray(response.items)) throw Object.assign(new Error("NovaFlow skill cursor response is invalid"), { code: "SKILL_CURSOR_INVALID" })
+      if (!response || !Array.isArray(response.items)) throw Object.assign(new Error("ArkFlow skill cursor response is invalid"), { code: "SKILL_CURSOR_INVALID" })
       items.push(...response.items)
       const next = response.next_cursor ?? response.next ?? ""
       if (!next) return items
-      if (typeof next !== "string" || seen.has(next)) throw Object.assign(new Error("NovaFlow skill cursor repeated"), { code: "SKILL_CURSOR_INVALID" })
+      if (typeof next !== "string" || seen.has(next)) throw Object.assign(new Error("ArkFlow skill cursor repeated"), { code: "SKILL_CURSOR_INVALID" })
       seen.add(next)
       cursor = next
     }
-    throw Object.assign(new Error("NovaFlow skill cursor exceeded its limit"), { code: "SKILL_CURSOR_INVALID" })
+    throw Object.assign(new Error("ArkFlow skill cursor exceeded its limit"), { code: "SKILL_CURSOR_INVALID" })
   }
 }
 

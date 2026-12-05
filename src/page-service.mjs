@@ -126,7 +126,7 @@ export function createPageServer({
     // access, and every API request needs the per-process page token.
     if (!allowedOrigin(request, actualPort)) {
       console.error(
-        "novaflow-magpie-plugins: rejected service request",
+        "ArkFlow for Magpie: rejected service request",
         request.method,
         request.url,
         "origin=" + String(request.headers.origin || "-"),

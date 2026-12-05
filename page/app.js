@@ -42,7 +42,7 @@ function enterpriseGuide() {
   const body = el("div")
   body.append(el("p", "", "企业用户可使用公司技能商店、安装更新、本机技能与技能分享。"))
   const steps = el("ol", "login-steps")
-  steps.append(el("li", "", "打开 NovaFlow 平台并登录，进入个人资料。"), el("li", "", "自行开通：选择创建企业，填写企业名称并按页面确认。"), el("li", "", "加入已有企业：向企业管理员获取企业注册码，在个人资料中选择加入企业。"), el("li", "", "完成后回到插件，点击立即同步；若身份尚未更新，请重新连接账户。"))
+  steps.append(el("li", "", "打开 ArkFlow 平台并登录，进入个人资料。"), el("li", "", "自行开通：选择创建企业，填写企业名称并按页面确认。"), el("li", "", "加入已有企业：向企业管理员获取企业注册码，在个人资料中选择加入企业。"), el("li", "", "完成后回到插件，点击立即同步；若身份尚未更新，请重新连接账户。"))
   body.append(steps, button("前往平台个人资料", () => command("enterprise-guide").catch(error => toast(error.message)), "primary"))
   modal("开通企业账号指引", body)
 }
@@ -164,7 +164,7 @@ function timeLabel(value) {
 
 function renderHeader() {
   const session = state.session || {}, header = el("header", "page-header"), who = el("div", "identity"), name = el("div")
-  name.append(el("h1", "", "NovaFlow"), el("p", "identity-subtitle", "账户与技能同步"))
+  name.append(el("h1", "", "ArkFlow"), el("p", "identity-subtitle", "账户与技能同步"))
   const mark = el("img", "brand-icon")
   mark.src = "logo.png"
   mark.alt = ""
@@ -172,11 +172,11 @@ function renderHeader() {
   header.append(who)
   if (session.status === "authenticated") {
     const account = el("div", "account-summary"), text = el("div", "account-text")
-    text.append(el("strong", "", session.displayName || "已连接 NovaFlow"), el("small", "muted", [roleLabel(session), ...(storeModel.enterprise(state) && session.company?.displayName ? [session.company.displayName] : [])].join(" · ")))
+    text.append(el("strong", "", session.displayName || "已连接 ArkFlow"), el("small", "muted", [roleLabel(session), ...(storeModel.enterprise(state) && session.company?.displayName ? [session.company.displayName] : [])].join(" · ")))
     account.append(el("span", "connection-dot"), text, button("更换账户", () => {
       const body = el("div")
-      body.append(el("p", "", "退出后可在浏览器选择另一个 NovaFlow 账户。"), button("退出并更换账户", () => run("logout", {}, "已退出", closeDialog), "primary"))
-      modal("更换 NovaFlow 账户", body)
+      body.append(el("p", "", "退出后可在浏览器选择另一个 ArkFlow 账户。"), button("退出并更换账户", () => run("logout", {}, "已退出", closeDialog), "primary"))
+      modal("更换 ArkFlow 账户", body)
     }, "quiet"), button("退出登录", confirmLogout, "quiet"))
     header.append(account)
   }
@@ -243,7 +243,7 @@ function confirmProviderReset(failure) {
     closeDialog()
     toast(response.result.modelSyncFailed ? "连接已重置，模型同步仍需重试" : "分组连接已重置")
   }, "primary")
-  body.append(el("p", "", `将「${label}」恢复为 NovaFlow 默认连接。手动添加的密钥、自定义地址和请求设置会被清除。`), confirm)
+  body.append(el("p", "", `将「${label}」恢复为 ArkFlow 默认连接。手动添加的密钥、自定义地址和请求设置会被清除。`), confirm)
   modal("重置分组配置", body)
 }
 
@@ -274,7 +274,7 @@ async function installSkill(item) {
 function skillCard(item) {
   const card = el("article", "skill-card pm-card"), top = el("div", "card-top pm-top"), who = el("div", "who pm-who"), title = el("div", "pm-name"), publisher = el("div", "publisher pm-by")
   title.append(el("b", "", item.display_name || item.slug || "未命名技能"))
-  publisher.append(el("span", "", item.publisher || (item.source_kind === "platform" ? "NovaFlow" : "公司成员")))
+  publisher.append(el("span", "", storeModel.publisherName(item)))
   who.append(title, publisher)
   const icon = el("div", "skill-icon pm-logo", String(item.display_name || item.slug || "S").slice(0, 1))
   const install = installButton(item), action = install.onclick
@@ -423,7 +423,7 @@ async function detail(item) {
     if (dialogVersion !== version || accountKey !== key || !dialog.open) return
     const skill = { ...item, ...data.skill, source_kind: item.source_kind }, current = data.versions.find((value) => Number(value.version) === Number(skill.current_version))
     body.replaceChildren(el("p", "", skill.description || "暂无说明"))
-    body.append(row("发布者", skill.publisher || (item.source_kind === "platform" ? "NovaFlow" : "公司成员")), row("分类", storeModel.categoryName(skill, state)), row("当前版本", `v${skill.current_version}`), row("许可", skill.license || "未填写"))
+    body.append(row("发布者", storeModel.publisherName({ ...skill, source_kind: item.source_kind })), row("分类", storeModel.categoryName(skill, state)), row("当前版本", `v${skill.current_version}`), row("许可", skill.license || "未填写"))
     const files = el("div", "files")
     files.append(el("h3", "", "技能包文件"))
     for (const file of current?.files || []) files.append(row(file.path, `${file.size} B`))
@@ -543,8 +543,8 @@ async function share(skill, target = null) {
 function confirmLogout() {
   if (busy || resourceLoading) return
   const body = el("div")
-  body.append(el("p", "", "退出会撤销此次授权，并清理本插件管理的模型连接。"), button("确认退出", () => run("logout", {}, "已退出 NovaFlow", closeDialog), "primary"))
-  modal("退出 NovaFlow", body)
+  body.append(el("p", "", "退出会撤销此次授权，并清理本插件管理的模型连接。"), button("确认退出", () => run("logout", {}, "已退出 ArkFlow", closeDialog), "primary"))
+  modal("退出 ArkFlow", body)
 }
 
 function renderLogin() {
@@ -552,8 +552,8 @@ function renderLogin() {
   const hero = el("div", "login-hero"), mark = el("img", "brand-icon"), pending = state.login?.pending
   mark.src = "logo.png"
   mark.alt = ""
-  hero.append(mark, el("h1", "", pending ? "等待浏览器确认" : "在 Magpie 中使用 NovaFlow"),
-    el("p", "login-lead", pending ? "请在系统浏览器完成授权，此页会自动更新。" : "连接你的 NovaFlow 账户，在 Magpie 中使用已授权的模型和技能。"))
+  hero.append(mark, el("h1", "", pending ? "等待浏览器确认" : "在 Magpie 中使用 ArkFlow"),
+    el("p", "login-lead", pending ? "请在系统浏览器完成授权，此页会自动更新。" : "连接你的 ArkFlow 账户，在 Magpie 中使用已授权的模型和技能。"))
   if (pending) {
     const cancel = button("取消登录", () => run("cancel-login", {}, null), "secondary login-action")
     cancel.id = "cancel-login"
@@ -567,7 +567,7 @@ function renderLogin() {
       hero.append(field("浏览器未打开？复制链接到本机浏览器", address))
     }
   } else {
-    const connect = button("登录 NovaFlow", () => { loginError = ""; return run("login", {}, null, null, error => { loginError = error.message }) }, "primary login-action")
+    const connect = button("登录 ArkFlow", () => { loginError = ""; return run("login", {}, null, null, error => { loginError = error.message }) }, "primary login-action")
     connect.id = "login-action"
     hero.append(connect)
   }
@@ -604,6 +604,7 @@ function renderLoginSetup(setup) {
     mcp: "正在关联 Magpie 生图工具…",
     imageGen: "正在设置生图模型…",
     agentEffort: "正在设置新会话默认思考强度…",
+    automaticRoutingGroups: "正在关闭自动创建路由组…",
     autostart: "正在开启 Magpie 开机自启…",
     hostUpdates: "正在设置每日版和自动更新…",
   })[state.defaults.currentTask] || "正在初始化 Magpie 配置…"
@@ -614,7 +615,7 @@ function renderLoginSetup(setup) {
     const card = el("div", "setup-card"), mark = el("img", "brand-icon")
     mark.src = "logo.png"
     mark.alt = ""
-    const title = el("h1", "", failed ? "部分设置需要处理" : settled ? "同步完成" : "正在准备 NovaFlow")
+    const title = el("h1", "", failed ? "部分设置需要处理" : settled ? "同步完成" : "正在准备 ArkFlow")
     title.id = "setup-title"
     title.setAttribute("aria-live", "polite")
     const subtitle = el("p", "setup-subtitle", failed ? "可以重新同步，或先进入插件。" : settled ? "现在可以开始使用你的工作区。" : "正在同步账户数据并配置 Magpie。")
@@ -622,7 +623,7 @@ function renderLoginSetup(setup) {
     const syncState = stage === "sync" ? "running" : stage === "sync_error" ? "failed" : "done"
     const configState = { sync: "pending", sync_error: "pending", config: "running", config_error: "failed", done: "done" }[stage]
     const labels = { done: "已完成", running: "进行中", pending: "待处理", failed: "未完成" }
-    for (const [name, status] of [["连接 NovaFlow 账户", "done"], ["同步模型与技能", syncState], ["初始化 Magpie 配置", configState]]) {
+    for (const [name, status] of [["连接 ArkFlow 账户", "done"], ["同步模型与技能", syncState], ["初始化 Magpie 配置", configState]]) {
       const step = el("li", `setup-step ${status}`), icon = el("span", "setup-icon", status === "done" ? "✓" : status === "failed" ? "!" : "")
       icon.setAttribute("aria-hidden", "true")
       step.append(icon, el("strong", "", name), el("small", "", labels[status]))
@@ -661,7 +662,7 @@ function render() {
   }
   if (setupDialog.open) { setupDialog.close(); setupView = "" }
   root.replaceChildren()
-  if (!state) { root.append(el("p", "empty", "正在连接 NovaFlow…")); return }
+  if (!state) { root.append(el("p", "empty", "正在连接 ArkFlow…")); return }
   if (state.session?.status === "authenticated") {
     renderHeader()
     renderSummary()
@@ -708,7 +709,7 @@ async function load(signal) {
   const version = revision
   try {
     const result = await request("api/state", undefined, { signal })
-    if (!result?.session || typeof result.session.status !== "string") throw new Error("NovaFlow 状态暂不可用，请重新连接")
+    if (!result?.session || typeof result.session.status !== "string") throw new Error("ArkFlow 状态暂不可用，请重新连接")
     if (signal?.aborted || version !== revision) return
     acceptState(result)
     pageError = ""
@@ -736,7 +737,7 @@ const polling = globalThis.createNovaFlowStatePolling({
   },
 })
 function recoveryStalled() {
-  pageError = "无法自动重新连接，请关闭并重新打开 NovaFlow 插件页。无需退出账户。"
+  pageError = "无法自动重新连接，请关闭并重新打开 ArkFlow 插件页。无需退出账户。"
   if (state) render()
   else root.replaceChildren(el("p", "empty inline-error", pageError), button("重试连接", retryConnection, "primary"))
 }
