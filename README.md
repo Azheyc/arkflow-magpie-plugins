@@ -1,16 +1,16 @@
-# ArkFlow for Magpie 2.0.18
+# ArkFlow for Magpie 2.0.19
 
 在官方 Magpie 中使用 ArkFlow 分组模型、插件内置技能和公司技能。建议使用 Magpie 0.1.5235 或更新版本。
 
 ## 安装和登录
 
-1. 解压 `arkflow-magpie-plugins-2.0.18-production.zip` 到可长期保留的位置。打开 Magpie 的插件页面，选择解压后包含 `package.json` 的文件夹。升级旧版目录安装时，先停用并移除旧插件条目，再添加新目录。
+1. 在 Magpie 的插件发现页搜索 `arkflow`，安装 `arkflow-magpie-plugins`。也可以解压 `arkflow-magpie-plugins-2.0.19-production.zip` 到可长期保留的位置。打开 Magpie 的插件页面，选择解压后包含 `package.json` 的文件夹。升级旧版目录安装时，先停用并移除旧插件条目，再添加新目录。
 2. 打开侧栏「ArkFlow」，点击「登录 ArkFlow」，在系统浏览器登录并确认。浏览器未弹出时可复制页面中的本次授权链接，在同一台电脑打开。从 1.7.1 升级的用户需要重新授权一次。
 3. 返回 Magpie 查看同步进度。模型与技能同步后，插件自动配置生图工具。点击「完成」进入插件页。每把已获授权的模型 Key 对应一个原生供应商。插件按平台分组名称配置对话协议：Claude 分组使用 Anthropic Messages，GPT 分组使用 OpenAI Responses，其他分组及同时标记两者的分组使用 Chat Completions 和 Responses。没有可用分组时请查看平台账户授权。
 
 插件连接 [ArkFlow 官网](https://www.ycnovaflow.vip)。账户凭据保存在插件私有目录。退出会撤销此次登录授权并清理仍由插件管理的连接。手动设置过的连接可能提示冲突，已安装的技能会保留。
 
-从旧版升级时，现有登录、技能和模型引用可继续使用。同步会将插件生成的默认供应商名称与旧默认图标更新为 ArkFlow。Magpie 若直接显示 npm 包名，仍会看到 `novaflow-magpie-plugins`，更新沿用这个包名。
+从旧包 `novaflow-magpie-plugins` 升级时，先在 Magpie 插件列表移除旧插件（无需退出 ArkFlow 账户），再搜索并安装 `arkflow-magpie-plugins`，或添加新版 ZIP 解压目录。保留 Magpie 的数据目录。原有账户、技能和模型引用可继续使用，后续更新使用新包名。若曾修改插件服务端口，安装后在插件选项中恢复原值。旧版仍可从历史发布页下载。
 
 同步失败时，页面列出分组、供应商和失败原因。点击对应行的「重置」并确认，可以恢复插件管理的供应商连接并重新获取模型。自定义连接会清除，供应商标识、名称和启用状态会保留。
 

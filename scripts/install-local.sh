@@ -13,7 +13,7 @@ import json, sys
 print(json.load(open(sys.argv[1]))["version"])
 PY
 )"
-archive="${1:-$repo_root/novaflow-magpie-plugins-$version.tgz}"
+archive="${1:-$repo_root/arkflow-magpie-plugins-$version.tgz}"
 data_root="${NOVAFLOW_PLUGIN_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/novaflow-magpie-plugin}"
 target="$data_root/$version"
 
@@ -47,4 +47,4 @@ chmod 700 "$data_root" "$target" 2>/dev/null || true
 
 "$magpie_bin" plugin add "$target"
 printf '\ninstalled ArkFlow plugin %s from %s\n' "$version" "$target"
-printf 'sign in: %s plugin login novaflow\n' "$magpie_bin"
+printf 'Open ArkFlow in the Magpie sidebar to sign in.\n'

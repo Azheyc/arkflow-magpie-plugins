@@ -13,6 +13,7 @@ import { SyncEngine } from "./sync-engine.mjs"
 import { createNativeControl } from "./native-control.mjs"
 import { NativeProviderSync } from "./native-providers.mjs"
 import { readFile } from "node:fs/promises"
+import { assertSingleInstallation } from "./install-identity.mjs"
 
 let singleton = null
 let initializing = null
@@ -55,7 +56,9 @@ async function initializeRuntime(input, options = {}) {
   const port = servicePort(options.servicePort)
   const temporaryService = port !== PRODUCTION_CONFIG.servicePort
   const config = Object.freeze({ ...PRODUCTION_CONFIG, servicePort: port })
-  const dataDir = defaultDataDir(hostDirectory(input))
+  const directory = hostDirectory(input)
+  assertSingleInstallation(directory)
+  const dataDir = defaultDataDir(directory)
   secureMkdir(dataDir)
 
   const api = new ApiClient(config)

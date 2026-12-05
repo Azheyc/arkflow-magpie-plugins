@@ -1,6 +1,6 @@
 {
-  "name": "novaflow-magpie-plugins",
-  "version": "2.0.18",
+  "name": "arkflow-magpie-plugins",
+  "version": "2.0.19",
   "description": "ArkFlow account, native provider synchronization and company skills for Magpie",
   "type": "module",
   "main": "./index.mjs",
@@ -17,7 +17,7 @@
     "NOTICE"
   ],
   "scripts": {
-    "check": "node --check index.mjs && node --check src/config.mjs && node --check src/api-client.mjs && node --check src/accounts.mjs && node --check src/credentials.mjs && node --check src/host-adapter.mjs && node --check src/manual-initialization.mjs && node --check src/install-defaults.mjs && node --check src/native-auth.mjs && node --check src/native-control.mjs && node --check src/page-service.mjs && node --check src/native-providers.mjs && node --check src/provider.mjs && node --check src/runtime.mjs && node --check src/session.mjs && node --check src/skill-packages.mjs && node --check src/skills.mjs && node --check src/state-store.mjs && node --check src/sync-engine.mjs && node --check page/request.js && node --check page/app.js && node --check page/bootstrap.js && node --check page/connection.js && node --check page/store-model.mjs && node --check page/theme.js && node --check src/skill-metadata.mjs",
+    "check": "node --check index.mjs && node --check src/install-identity.mjs && node --check src/config.mjs && node --check src/api-client.mjs && node --check src/accounts.mjs && node --check src/credentials.mjs && node --check src/host-adapter.mjs && node --check src/manual-initialization.mjs && node --check src/install-defaults.mjs && node --check src/native-auth.mjs && node --check src/native-control.mjs && node --check src/page-service.mjs && node --check src/native-providers.mjs && node --check src/provider.mjs && node --check src/runtime.mjs && node --check src/session.mjs && node --check src/skill-packages.mjs && node --check src/skills.mjs && node --check src/state-store.mjs && node --check src/sync-engine.mjs && node --check page/request.js && node --check page/app.js && node --check page/bootstrap.js && node --check page/connection.js && node --check page/store-model.mjs && node --check page/theme.js && node --check src/skill-metadata.mjs",
     "pack:verify": "npm pack --dry-run",
     "hooks:install": "git config --local core.hooksPath .githooks",
     "build": "node scripts/build-production.mjs",
@@ -71,11 +71,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Azheyc/novaflow-magpie-plugins.git"
+    "url": "git+https://github.com/Azheyc/arkflow-magpie-plugins.git"
   },
   "homepage": "https://www.ycnovaflow.vip",
   "bugs": {
-    "url": "https://github.com/Azheyc/novaflow-magpie-plugins/issues"
+    "url": "https://github.com/Azheyc/arkflow-magpie-plugins/issues"
   },
   "author": "ArkFlow"
 }
