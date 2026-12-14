@@ -210,6 +210,13 @@ button.text.sync-action:disabled, button.text.primary:disabled { opacity: 1; col
 .field-title { font-weight: 500; }
 .preferences-form > .secondary, .admin-form > .primary { justify-self: start; }
 .admin-form .field select { max-width: 420px; }
+.skill-conflict, .conflict-choices { display: grid; gap: 12px; }
+.skill-conflict .primary { justify-self: end; }
+.conflict-choice { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.conflict-choice:has(:checked) { background: var(--accent-soft); border-color: var(--accent); }
+.conflict-choice input { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+.conflict-choice p { margin: 4px 0 0; font-size: 12px; }
+.conflict-note { color: var(--amber); }
 .share-list { display: grid; gap: 3px; }
 .share-import-guide { padding: 12px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--pill); }
 .share-import-guide > p { font-size: 12px; color: var(--fg-2); line-height: 1.5; }

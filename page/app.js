@@ -114,7 +114,7 @@ async function run(operation, payload = {}, message = "已完成", after, onErro
     if (message) toast(message)
     return result
   } catch (error) {
-    if (operation === "install-store-skill") {
+    if (operation === "install-store-skill" || operation === "resolve-skill-conflict") {
       try { acceptState(await command("status")) } catch {}
       await readLocal()
     }
@@ -185,7 +185,7 @@ function renderHeader() {
 
 function renderSummary() {
   const sync = state.sync || {}, summary = el("section", "sync-summary"), text = el("div", "summary-main"), detail = el("div", "summary-detail")
-  text.append(el("span", `status-dot ${sync.status === "ready" && !sync.stale ? "ready" : ""}`), el("strong", "", busy ? "正在处理…" : storeModel.syncLabel(state)))
+  text.append(el("span", `status-dot ${sync.status === "ready" && !sync.stale && !storeModel.pendingConflicts(state).length ? "ready" : ""}`), el("strong", "", busy ? "正在处理…" : storeModel.syncLabel(state)))
   const localLink = button(`本机已安装 ${Array.isArray(local) ? local.length : "—"}`, () => {
     category = "all"
     installationFilter = "installed"
@@ -247,7 +247,57 @@ function confirmProviderReset(failure) {
   modal("重置分组配置", body)
 }
 
+const policyLabels = { local: "保留本地", both: "两者共存", company: "使用企业版" }
+
+function conflictDialog(item) {
+  const { alias, reason, revision: conflictRevision } = item.conflict
+  const edited = reason === "local_changes"
+  const body = el("div", "detail-body skill-conflict")
+  body.append(row(item.display_name || item.slug, `本机 ${alias} · 企业版 v${item.current_version} · ${storeModel.publisherName(item)}`))
+  const remember = el("input"), rememberLabel = el("label", "check-row")
+  remember.type = "checkbox"
+  remember.checked = item.conflictPolicy === "local"
+  rememberLabel.append(remember, el("span", "", "在这台设备上记住此技能的选择"))
+  const error = el("p", "inline-error")
+  error.hidden = true
+  const choices = el("div", "conflict-choices")
+  const notes = { local: "保持本机内容，暂不安装企业版", both: "企业版另名安装，原技能和关联不变", company: "先备份本地修改，再更新原技能并保留关联" }
+  let selected = "local"
+  const options = edited ? ["local", "both", "company"] : ["local", "both"]
+  for (const action of options) {
+    const option = el("label", "conflict-choice"), radio = el("input"), text = el("div")
+    radio.type = "radio"
+    radio.name = "conflict-action"
+    radio.value = action
+    radio.checked = action === "local"
+    radio.onchange = () => { if (radio.checked) selected = action }
+    text.append(el("strong", "", policyLabels[action]), el("p", "muted", notes[action]))
+    option.append(radio, text)
+    choices.append(option)
+  }
+  const confirm = button("确认处理", async () => {
+    const action = selected
+    error.hidden = true
+    const result = await run("resolve-skill-conflict", {
+      skillId: item.skill_id, revision: conflictRevision, action, remember: remember.checked,
+    }, null, null, cause => { error.textContent = cause.message; error.hidden = false })
+    if (!result) return
+    closeDialog()
+    const entry = storeModel.installation(item, state, local).entry
+    toast(action === "local" ? "已保留本地技能" : action === "both" ? `企业版已另存为 ${entry?.alias || item.slug}` : "已备份本地修改并安装企业版")
+    await refreshResources(true, false)
+  }, "primary")
+  body.append(choices, rememberLabel, error, confirm)
+  modal(edited ? "本地技能已修改" : "本机已有同名技能", body)
+}
+
 function installButton(item) {
+  if (item.source_kind === "company" && item.conflict && storeModel.companyVisible(state)) {
+    const label = item.conflict.kept ? "已保留本地" : "处理冲突"
+    const node = button(label, () => conflictDialog(item), "install-button pm-go pm-act get")
+    node.setAttribute("aria-label", `${label} ${item.display_name || item.slug}`)
+    return node
+  }
   const status = storeModel.installation(item, state, local), sourceAllowed = item.source_kind === "builtin" || item.source_kind === "company" && storeModel.companyVisible(state)
   const label = item.unavailable ? "本机副本" : status.updateAvailable ? "更新" : status.isInstalled ? "已安装" : status.unknown ? "待确认" : status.downloaded ? "重试登记" : "安装"
   const node = button(label, () => installSkill(item), `install-button pm-go pm-act ${status.isInstalled && !status.updateAvailable ? "installed done" : "get"}`)
@@ -264,6 +314,8 @@ async function installSkill(item) {
   const status = storeModel.installation(item, state, local)
   if (status.isInstalled && !status.updateAvailable || status.unknown) return
   await run("install-store-skill", { sourceKind: item.source_kind, skillId: item.skill_id, targetAgents: [] }, null, async () => {
+    const current = storeModel.items(state).find(value => value.skill_id === item.skill_id && value.source_kind === item.source_kind)
+    if (current?.conflict) return conflictDialog(current)
     const verified = await readLocal(), installed = storeModel.installation(item, state, local)
     if (verified && installed.isInstalled && !installed.updateAvailable) { closeDialog(); toast("已登记到 Magpie 资源库，可在 Agent 中按需使用") }
     else if (!verified) toast("安装命令已返回，本机登记状态未能确认，请刷新本机状态")
@@ -284,6 +336,7 @@ function skillCard(item) {
   meta.append(el("span", "category-label pm-chip kind pv", storeModel.categoryName(item, state)), el("span", "version pm-ver", `v${item.current_version ?? "—"}`))
   if (item.file_count != null && Number.isFinite(Number(item.file_count))) meta.append(el("span", "file-count", `${item.file_count} 个文件`))
   card.append(top, el("p", "skill-description pm-sum", item.description || "发布者暂未添加技能说明。"), meta)
+  if (item.conflict) meta.append(el("span", "conflict-note", item.conflict.reason === "local_changes" ? "本地已修改" : "本机同名"))
   if (item.unavailable) card.append(el("p", "muted", "远端已不可下载或更新，保留本机副本。"))
   card.tabIndex = 0
   card.setAttribute("role", "button")
@@ -299,6 +352,13 @@ function renderStore() {
   const section = el("section", "store"), heading = el("div", "section-heading"), text = el("div"), actions = el("div", "actions")
   text.append(el("h2", "", "技能商店"))
   actions.append(button(resourceLoading ? "正在刷新…" : "刷新", () => refreshResources(true), "quiet"))
+  const pending = storeModel.pendingConflicts(state)
+  if (pending.length) actions.append(button(`待处理 ${pending.length}`, () => {
+    if (pending.length === 1) return conflictDialog(pending[0])
+    const list = el("div", "share-list")
+    for (const item of pending) list.append(row(item.display_name || item.slug, `企业版 v${item.current_version}`, installButton(item)))
+    modal("待处理的技能", list)
+  }, "secondary"))
   if (canContribute()) actions.append(button("＋ 分享技能", () => sharePicker(), "primary"))
   heading.append(text, actions)
   section.append(heading)
@@ -427,7 +487,13 @@ async function detail(item) {
     const files = el("div", "files")
     files.append(el("h3", "", "技能包文件"))
     for (const file of current?.files || []) files.append(row(file.path, `${file.size} B`))
-    body.append(files, el("p", "muted", "安装前校验包完整性，安装过程不执行技能脚本。Agent 关联使用本页已保存的本机偏好。"), installButton(skill))
+    const entry = storeModel.installation(item, state, local).entry
+    if (entry?.alias && entry.alias !== item.slug) body.append(row("资料库名称", entry.alias))
+    if (item.conflictPolicy) {
+      body.append(row("冲突处理", policyLabels[item.conflictPolicy], button("恢复询问", () =>
+        run("forget-skill-policy", { skillId: item.skill_id }, "已恢复询问", closeDialog), "secondary")))
+    }
+    body.append(files, installButton(item))
     if (item.source_kind === "company" && canContribute() && (skill.is_mine || state.session.role === "company_admin")) body.append(button("发布新版本", () => sharePicker(skill), "secondary"))
   } catch (error) {
     if (dialogVersion === version && accountKey === key) body.replaceChildren(el("p", "inline-error", error.message))
@@ -623,7 +689,8 @@ function renderLoginSetup(setup) {
   })[state.defaults.currentTask] || "正在初始化 Magpie 配置…"
   if (stage === "config_error") detail = state.defaults?.results?.filter(item => item.status === "failed").map(item => item.message).join(" · ")
   if (stage === "sync_error" && !syncFailures.length) detail = state.sync?.errorCode || "账户数据未完全同步，请检查网络后重试。"
-  const view = JSON.stringify([id, stage, busy, pageError, imageNote, detail, syncFailures])
+  const conflicts = storeModel.pendingConflicts(state).length
+  const view = JSON.stringify([id, stage, busy, pageError, imageNote, detail, syncFailures, conflicts])
   if (!setupDialog.open || setupView !== view) {
     const card = el("div", "setup-card"), mark = el("img", "brand-icon")
     mark.src = "logo.png"
@@ -631,7 +698,7 @@ function renderLoginSetup(setup) {
     const title = el("h1", "", failed ? "部分设置需要处理" : settled ? "同步完成" : "正在准备 ArkFlow")
     title.id = "setup-title"
     title.setAttribute("aria-live", "polite")
-    const subtitle = el("p", "setup-subtitle", failed ? "可以重新同步，或先进入插件。" : settled ? "现在可以开始使用你的工作区。" : "正在同步账户数据并配置 Magpie。")
+    const subtitle = el("p", "setup-subtitle", failed ? "可以重新同步，或先进入插件。" : settled ? (conflicts ? `有 ${conflicts} 项技能待处理，可进入技能商店查看。` : "现在可以开始使用你的工作区。") : "正在同步账户数据并配置 Magpie。")
     const steps = el("ol", "setup-steps")
     const syncState = stage === "sync" ? "running" : stage === "sync_error" ? "failed" : "done"
     const configState = { sync: "pending", sync_error: "pending", config: "running", config_error: "failed", done: "done" }[stage]
@@ -712,7 +779,7 @@ async function refreshResources(includeStore = false, showToast = true) {
 async function syncNow() {
   const result = await run("sync", {}, null)
   if (!result) return
-  toast(state.sync?.status === "ready" && !state.sync?.stale ? "连接与模型状态已同步" : `${storeModel.syncLabel(state)}${state.sync?.errorCode ? `：${state.sync.errorCode}` : ""}`)
+  toast(state.sync?.status === "ready" && !state.sync?.stale && !storeModel.pendingConflicts(state).length ? "连接与模型状态已同步" : `${storeModel.syncLabel(state)}${state.sync?.errorCode ? `：${state.sync.errorCode}` : ""}`)
   await refreshResources(true, false)
 }
 

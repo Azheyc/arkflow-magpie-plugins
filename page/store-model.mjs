@@ -97,11 +97,16 @@ globalThis.NovaFlowStore = (() => {
     return list(local).filter((item) => !registered.has(item.name) && [item.name, ...list(item.agents)].join(" ").toLocaleLowerCase().includes(search))
   }
 
+  function pendingConflicts(state) {
+    return items(state).filter(item => item.source_kind === "company" && item.conflict && !item.conflict.kept)
+  }
+
   function syncLabel(state) {
     const value = state?.sync || {}
     if (value.stale || value.status === "stale") return "使用上次同步结果"
+    if (value.status === "ready" && pendingConflicts(state).length) return "技能待处理"
     return ({ ready: "已同步", partial: "部分同步失败", syncing: "正在同步", refreshing: "正在更新", failed: "同步失败", error: "同步失败", wait_connection: "等待连接" })[value.status] || "等待同步"
   }
 
-  return { enterprise, companyVisible, localSkills, items, retainedItems, categoryName, publisherName, categories, installation, filterItems, otherLocalSkills, syncLabel }
+  return { enterprise, companyVisible, localSkills, items, retainedItems, categoryName, publisherName, categories, installation, filterItems, otherLocalSkills, pendingConflicts, syncLabel }
 })()

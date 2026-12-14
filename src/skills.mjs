@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { buildShareablePackage, verifyDownloadedPackage, hashSkillManifest as manifestHash } from "./skill-packages.mjs"
-import { JsonStore, randomId } from "./state-store.mjs"
+import { JsonStore, randomId, stableId } from "./state-store.mjs"
 import { LIBRARY_SKILL_RE } from "./host-adapter.mjs"
 import { skillDescription } from "./skill-metadata.mjs"
 import { PLUGIN_VERSION } from "./config.mjs"
@@ -67,7 +67,7 @@ export class SkillManager {
       })),
       count: Object.keys(this.registry).length,
       catalog: this.storeScope === this.scope() ? this.catalogProjection ?? [] : [],
-      store: this.storeScope === this.scope() ? this.storeCatalog : null,
+      store: this.displayStore(),
     }
   }
 
@@ -146,15 +146,25 @@ export class SkillManager {
     this.storeCatalog = { schema_version: 1, categories: catalog.categories, company, recommended: [] }
     this.data.companyCache = { scope, owner, etag: fetched.response.headers.get("etag"), catalog, metadata }
     await this.applyCatalog({ skills: company, revision: catalog.revision })
-    let reason = ""
+    let reason = "", conflictReason = ""
     for (const skill of company) {
       check()
-      if (skill.sync_mode === "on_demand") continue
+      if (skill.sync_mode === "on_demand") {
+        // Revalidate an open prompt after edits or a manual removal. A
+        // catalog refresh never installs an on-demand item, even with a rule.
+        const pending = this.data.conflicts?.[stableId(scope, skill.skill_id)]
+        if (pending && pending.version === skill.current_version && this.host.inspectSkill) {
+          try { await this.enqueue(() => this.companyPlan(skill, null, check, true)) }
+          catch { check() } // A local preview cannot block other automatic deliveries.
+        }
+        continue
+      }
       if (skill.sync_mode !== "automatic") { reason ||= "unsupported"; continue }
       try {
         const previous = this.registry[skill.skill_id]
-        if (previous?.registration === "registered" && previous.packageHash === skill.package_hash && previous.version === skill.current_version && await this.host.registeredHash(previous.alias) === previous.manifestHash) continue
+        if (!this.host.inspectSkill && previous?.registration === "registered" && previous.packageHash === skill.package_hash && previous.version === skill.current_version && await this.host.registeredHash(previous.alias) === previous.manifestHash) continue
         const installed = await this.installFromStore({ sourceKind: "company", skillId: skill.skill_id, signal, target: skill })
+        if (installed.conflict) { conflictReason ||= installed.conflict.reason; continue }
         if (installed.registration !== "registered") throw Object.assign(new Error(), { reason: installed.registrationError?.code?.includes("CONFLICT") ? "name_conflict" : "install_failed" })
       } catch (error) {
         check()
@@ -162,9 +172,12 @@ export class SkillManager {
       }
     }
     check()
-    const previous = this.data.companyReceipt, status = reason ? "failed" : "success"
-    const sequence = previous?.delivery_id === delivery ? previous.sequence + Number(previous.status !== status || (previous.reason || "") !== reason || previous.client_version !== PLUGIN_VERSION) : 1
-    const receipt = { delivery_id: delivery, revision: catalog.revision, client_version: PLUGIN_VERSION, sequence, status, ...(reason ? { reason } : {}) }
+    // A local choice can defer an automatic update. Keep the server receipt
+    // truthful without preventing login or unrelated setup from completing.
+    const reportReason = reason || conflictReason
+    const previous = this.data.companyReceipt, status = reportReason ? "failed" : "success"
+    const sequence = previous?.delivery_id === delivery ? previous.sequence + Number(previous.status !== status || (previous.reason || "") !== reportReason || previous.client_version !== PLUGIN_VERSION) : 1
+    const receipt = { delivery_id: delivery, revision: catalog.revision, client_version: PLUGIN_VERSION, sequence, status, ...(reportReason ? { reason: reportReason } : {}) }
     this.data.companyReceipt = receipt
     this.persist()
     await this.session.withAccess(access => this.api.skillReceipt(access, receipt, signal))
@@ -190,32 +203,134 @@ export class SkillManager {
     return detail
   }
 
-  async installFromStore({ sourceKind, skillId, targetAgents = [], signal, target } = {}) {
+  // Decisions are local to this installation, account, company and skill.
+  // A one-off choice is bound to the exact local and remote revisions.
+  decisionKey(id) { return stableId(this.scope(), id) }
+
+  displayStore() {
+    const scope = this.scope()
+    if (this.storeScope !== scope || !this.storeCatalog) return null
+    const company = (this.storeCatalog.company || []).map(item => {
+      const key = stableId(scope, item.skill_id), conflict = this.data.conflicts?.[key]
+      const policy = this.data.policies?.[key]
+      return { ...item, conflict: conflict && conflict.version === item.current_version && conflict.packageHash === item.package_hash
+        ? { revision: conflict.revision, reason: conflict.reason, alias: conflict.alias, kept: conflict.kept } : null,
+        conflictPolicy: policy || "" }
+    })
+    return { ...this.storeCatalog, company }
+  }
+
+  async companyPlan(item, decision, check, previewOnly = false) {
+    check()
+    const id = item.skill_id, key = this.decisionKey(id), entry = this.registry[id]
+    const company = String(this.session.projection().company.id)
+    const owned = entry?.companyId === company && entry.sourceKind === "company" && entry.libraryNameOwned && entry.registration !== "removed"
+    const base = aliasFor(company, item.slug)
+    const view = await this.host.library()
+    let alias = owned ? entry.alias : base
+    let local = await this.host.inspectSkill(alias, view, owned)
+    if (alias !== base && !local.occupied && !entry.separate) {
+      alias = base
+      local = await this.host.inspectSkill(alias, view)
+    }
+    check()
+    const managed = !!(owned && alias === entry.alias && local.hash && entry.manifestHash &&
+      (entry.registration === "registered" || entry.manifestHash === local.hash))
+    const reason = !local.occupied ? "" : !managed ? "name_conflict" : local.hash !== entry.manifestHash ? "local_changes" : ""
+    const revision = stableId(key, item.current_version, item.package_hash, alias, reason, local.hash)
+    const conflicts = this.data.conflicts ??= {}, policies = this.data.policies ??= {}
+    const prior = conflicts[key]
+    if (decision && (!reason || prior?.revision !== revision || decision.revision !== revision)) {
+      throw Object.assign(new Error("本地技能或企业版本已变化，请刷新后重新选择"), { status: 409 })
+    }
+    if (!reason) {
+      if (prior) { delete conflicts[key]; this.persist() }
+      return { alias, owned: managed, current: managed && entry.registration === "registered" && entry.packageHash === item.package_hash && entry.version === item.current_version }
+    }
+    const action = decision?.action || policies[key] || (prior?.revision === revision && prior.kept ? "local" : "")
+    if (!["", "local", "company", "both"].includes(action)) throw new Error("请选择冲突处理方式")
+    const conflict = { alias, reason, revision, version: item.current_version, packageHash: item.package_hash, kept: action === "local" }
+    if (decision?.action === "company" && !managed) throw Object.assign(new Error("同名技能不属于该企业版本，请选择两者共存"), { status: 409 })
+    if (previewOnly || !action || action === "local" || (action === "company" && !managed)) {
+      if (decision) this.savePolicy(key, decision)
+      if (decision || prior?.revision !== revision || prior.kept !== conflict.kept) {
+        conflicts[key] = conflict
+        this.persist()
+      }
+      return { conflict }
+    }
+    if (action === "company" && managed) return { alias, owned: true, backupHash: local.hash }
+    // Coexistence never edits or unregisters the existing skill. The new
+    // Library name stays attached to the same server ID on later updates.
+    for (let i = 1; i <= 100; i++) {
+      const suffix = i === 1 ? "-company" : `-company-${i}`
+      const candidate = base.slice(0, 80 - suffix.length) + suffix
+      if (Object.values(this.registry).some(row => row.registration === "registered" && row.alias === candidate)) continue
+      if (!(await this.host.inspectSkill(candidate, view)).occupied) return { alias: candidate, separate: true, owned: false }
+    }
+    throw new Error("没有可用的企业技能名称，请在资料库清理同名项")
+  }
+
+  savePolicy(key, decision) {
+    if (decision.remember) this.data.policies[key] = decision.action
+    else delete this.data.policies[key]
+  }
+
+  forgetPolicy(skillId) {
+    const key = this.decisionKey(this.validSkillID(skillId))
+    if (this.data.policies) delete this.data.policies[key]
+    if (this.data.conflicts?.[key]) this.data.conflicts[key].kept = false
+    this.persist()
+  }
+
+  installFromStore(options = {}) {
+    const scope = this.scope(), generation = this.session.generation
+    const check = () => {
+      options.signal?.throwIfAborted()
+      if (scope !== this.scope() || generation !== this.session.generation) throw new Error("公司身份已变更")
+    }
+    return this.enqueue(() => this.installStoreVersion(options, check))
+  }
+
+  async installStoreVersion({ sourceKind, skillId, targetAgents = [], signal, target, decision }, check) {
+    check()
     const source = this.validSourceKind(sourceKind)
     const id = this.validSkillID(skillId)
-    const generation = this.session.generation
+    const current = this.storeScope === this.scope() && this.storeCatalog?.company?.find(item => item.skill_id === id)
+    if (decision && (!current || !this.api.catalog || source !== "company" || !this.host.inspectSkill)) throw new Error("请刷新公司技能目录后重试")
+    let plan
+    if (target && this.host.inspectSkill) {
+      plan = await this.companyPlan(target, null, check)
+      check()
+      if (plan.conflict) return plan
+      if (plan.current) return this.registry[id]
+    }
     const detail = await this.storeDetail({ sourceKind: source, skillId: id, signal })
+    check()
     const version = detail.versions.find((item) => Number(item.version) === Number(detail.skill.current_version))
     if (!version) throw Object.assign(new Error("The current skill version is unavailable"), { code: "SKILL_VERSION_NOT_FOUND" })
-    if (target && (version.version !== target.current_version || version.package_hash !== target.package_hash || version.size_bytes !== target.size_bytes)) throw Object.assign(new Error("目录版本已变化"), { reason: "hash_mismatch" })
+    const expected = target || (this.api.catalog && current)
+    if (expected && (version.version !== expected.current_version || version.package_hash !== expected.package_hash || version.size_bytes !== expected.size_bytes || detail.skill.slug !== expected.slug)) throw Object.assign(new Error("企业技能版本已变化，请刷新后重试"), { reason: "hash_mismatch", status: 409 })
+    if (!plan && this.api.catalog && this.host.inspectSkill && source === "company") {
+      plan = await this.companyPlan({ ...detail.skill, package_hash: version.package_hash }, decision, check)
+      check()
+      if (plan.conflict) return plan
+    }
     const downloaded = await this.session.withAccess(
       (access) => this.api.catalog ? this.api.downloadSkill(access, id, version.version, signal) : this.api.downloadSkillStoreVersion(access, source, id, version.version, signal),
       { signal },
     )
-    if (generation !== this.session.generation) throw new Error("Account changed while downloading skill")
+    check()
     if (this.api.catalog && (downloaded.bytes.length !== version.size_bytes || downloaded.response.headers.get("x-novaflow-package-hash") !== version.package_hash)) throw Object.assign(new Error("技能包校验失败"), { reason: "hash_mismatch" })
+    if (current && (this.storeCatalog?.company?.find(item => item.skill_id === id)?.package_hash !== current.package_hash)) {
+      throw Object.assign(new Error("企业技能已变更或下架，请刷新后重试"), { status: 409 })
+    }
     const aliasOwner = source === "platform" ? "platform" : this.session.projection().company?.id
     if (!aliasOwner) throw new Error("Company identity is unavailable")
-    return this.install({
-      skill: {
-        ...detail.skill,
-        company_id: aliasOwner,
-      },
-      version,
-      packageBytes: downloaded.bytes,
-      manifest: version.files,
-      targetAgents, signal, scope: this.scope(),
-      sourceKind: source,
+    return this.installOne({
+      skill: { ...detail.skill, company_id: aliasOwner }, version,
+      packageBytes: downloaded.bytes, manifest: version.files,
+      targetAgents, signal, scope: this.scope(), sourceKind: source, plan, decision, guard: check,
     })
   }
 
@@ -238,14 +353,20 @@ export class SkillManager {
     await chmod(this.backups, 0o700)
   }
 
-  async install(input) {
-    const pending = (this.installing || Promise.resolve()).catch(() => {}).then(() => this.installOne(input))
+  install(input) { return this.enqueue(() => this.installOne(input)) }
+
+  enqueue(task) {
+    const pending = (this.installing || Promise.resolve()).catch(() => {}).then(task)
     this.installing = pending
     return pending
   }
 
-  async installOne({ skill, version, packageBytes, manifest, targetAgents = [], sourceKind = "company", signal, scope }) {
-    const check = () => { signal?.throwIfAborted(); if (scope && scope !== this.scope()) throw new Error("公司身份已变更") }
+  async installOne({ skill, version, packageBytes, manifest, targetAgents = [], sourceKind = "company", signal, scope, plan, decision, guard }) {
+    const check = () => {
+      guard?.()
+      signal?.throwIfAborted()
+      if (scope && scope !== this.scope()) throw new Error("公司身份已变更")
+    }
     check()
     await this.ensureDirectories()
     const companyId = String(skill.company_id ?? skill.companyId ?? "")
@@ -254,8 +375,8 @@ export class SkillManager {
     // removed. Only fresh/reinstalled registrations adopt the unprefixed name.
     const owned = previous && (previous.sourceKind || "company") === sourceKind && (!previous.companyId || previous.companyId === companyId)
     const plainName = aliasFor(companyId, skill.slug)
-    let alias = owned && previous.registration === "registered" ? previous.alias : plainName
-    if (alias !== plainName && this.host.listSkills) {
+    let alias = plan?.alias || (owned && previous.registration === "registered" ? previous.alias : plainName)
+    if (!plan && alias !== plainName && this.host.listSkills) {
       const listed = await this.host.listSkills()
       if (!Array.isArray(listed.skills) || listed.libraryAvailable === false) throw new Error("Magpie 资料库暂不可用，请稍后重试")
       if (!listed.skills.some(item => item.name === alias)) alias = plainName
@@ -269,9 +390,10 @@ export class SkillManager {
     // Tenant/skill identity belongs in the private cache, never the Library name.
     const cacheName = owned ? previous.cacheName || previous.alias : `pkg-${createHash("sha256").update(JSON.stringify([sourceKind, companyId, skill.skill_id])).digest("hex")}`
     if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(cacheName)) throw new Error("Invalid skill cache name")
-    const ownsLibraryName = !!owned && previous.alias === alias && previous.registration !== "removed" && (previous.registration === "registered" || previous.libraryNameOwned === true)
-    if (ownsLibraryName && this.host.registeredHash) {
+    let ownsLibraryName = plan ? plan.owned : !!owned && previous.alias === alias && previous.registration !== "removed" && (previous.registration === "registered" || previous.libraryNameOwned === true)
+    if (!plan && ownsLibraryName && this.host.registeredHash) {
       const hash = await this.host.registeredHash(alias)
+      if (!hash) ownsLibraryName = false
       if (hash && hash !== previous.manifestHash) throw Object.assign(new Error("技能有本地修改，已保留"), { reason: "local_changes" })
     }
     const final = join(this.root, cacheName)
@@ -327,7 +449,8 @@ export class SkillManager {
           packageFiles: verified.entries,
           manifestHash: manifestHash(verified.manifest),
           replaceExisting: ownsLibraryName,
-          previousHash: previous?.manifestHash, check,
+          previousHash: plan?.backupHash || previous?.manifestHash, check,
+          backupDir: plan?.backupHash ? join(this.backups, `${alias}-${Date.now()}-${randomId(6)}`) : undefined,
         })
       } catch (error) {
         // Host adapters expose bounded, stage-specific messages. Never project
@@ -338,11 +461,18 @@ export class SkillManager {
           ? { code, message: error.message }
           : { code: "HOST_SKILL_REGISTRATION_FAILED", message: "Magpie 资料库登记失败，请检查资料库是否可用后重试" }
       }
-      if (!registration.registered && owned && previous.registration === "registered") {
+      check()
+      if (!registration.registered && (plan?.separate || plan?.backupHash || owned && previous.registration === "registered")) {
         throw Object.assign(new Error(registration.error?.message || "资料库更新失败，已保留原版本"), { reason: "install_failed" })
+      }
+      if (plan && registration.registered) {
+        const key = this.decisionKey(skill.skill_id)
+        delete this.data.conflicts[key]
+        if (decision) this.savePolicy(key, decision)
       }
       this.registry[skill.skill_id] = {
         ...this.registry[skill.skill_id],
+        separate: plan?.separate || previous?.separate || false,
         slug: skill.slug,
         displayName: skill.display_name,
         description: skill.description,

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { access, chmod, constants as fsConstants, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+import { access, chmod, constants as fsConstants, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -540,16 +540,37 @@ export class MagpieHostAdapter {
     return { files: found, excluded }
   }
 
-  async registeredHash(name) {
+  async inspectSkill(name, view, readHash = false) {
     if (!ALIAS_RE.test(name)) throw new Error("Invalid skill name")
-    const view = await this.library()
-    if (!view.skills.some(item => item.name === name)) return null
+    view ??= await this.library()
+    const entry = view.skills.find(item => item.name.toLowerCase() === name)
     const path = join(await this.ensureLibraryDirectory(view.libraryDir), "skills", name)
-    if (!(await lstat(path)).isDirectory()) throw new Error("资料库技能目录已变化")
-    return hashPackageFiles(await packageFilesFromDirectory(path))
+    const info = await lstat(path).catch(error => {
+      if (error.code !== "ENOENT") throw error
+      return null
+    })
+    if (entry?.name === name && info?.isDirectory() && readHash) {
+      try {
+        const files = await packageFilesFromDirectory(path)
+        if (files.some(file => file.path === "SKILL.md")) return { occupied: true, hash: await hashPackageFiles(files) }
+      } catch {
+        // Incomplete or linked directories must never be replacement targets.
+        return { occupied: true }
+      }
+    }
+    if (entry || info) return { occupied: true }
+    try { await lstat(join(this.sharedSkillsDir, name)); return { occupied: true } }
+    catch (error) { if (error.code !== "ENOENT") throw error }
+    return { occupied: false }
   }
 
-  async registerSkill({ name, sourceDir, agents = [], packageFiles = [], manifestHash = "", replaceExisting = false, previousHash, check = () => {} }) {
+  async registeredHash(name) {
+    const local = await this.inspectSkill(name, undefined, true)
+    if (local.occupied && !local.hash) throw new Error("资料库技能目录已变化")
+    return local.hash ?? null
+  }
+
+  async registerSkill({ name, sourceDir, agents = [], packageFiles = [], manifestHash = "", replaceExisting = false, previousHash, backupDir, check = () => {} }) {
     if (!ALIAS_RE.test(name)) throw new Error("Invalid managed skill alias")
     const targetAgents = normalizeAgentList(agents)
     await mkdir(this.sharedSkillsDir, { recursive: true, mode: 0o700 })
@@ -557,7 +578,7 @@ export class MagpieHostAdapter {
     let destination = join(this.sharedSkillsDir, name)
     let inLibrary = false
     let moved = false
-    let previous = null
+    let previous = null, workDir = null
     let phase = "stage"
     try {
       await copyTree(sourceDir, staged)
@@ -584,7 +605,10 @@ export class MagpieHostAdapter {
         const info = await lstat(libraryPath)
         if (!info.isSymbolicLink()) {
           if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid())) throw new Error("Invalid owned Library skill directory")
-          const next = join(dirname(libraryPath), `.novaflow-${name}-${process.pid}-${Date.now()}`)
+          // Magpie imports every skill directory when syncing. Keep both the
+          // replacement and the rollback copy out of the scanned skills tree.
+          workDir = await mkdtemp(join(dirname(dirname(libraryPath)), ".arkflow-update-"))
+          const next = join(workDir, "next")
           await copyTree(staged, next)
           await rm(staged, { recursive: true, force: true })
           staged = next
@@ -592,17 +616,31 @@ export class MagpieHostAdapter {
           inLibrary = true
         }
       }
-      phase = "stage"
+      // Only a verified Library entry may be replaced. A missing entry must
+      // never redirect an update into the user's shared skills folder.
+      if (replaceExisting && !inLibrary) throw new Error("Library entry changed")
       check()
-      try {
-        await stat(destination)
+      if (await exists(destination)) {
+        if (!inLibrary || !view.skills.some(item => item.name === name)) throw new Error("Skill name is in use")
+        if (backupDir) {
+          phase = "backup"
+          await mkdir(backupDir, { mode: 0o700 })
+          await copyTree(destination, backupDir)
+          if (!previousHash || await hashPackageFiles(await packageFilesFromDirectory(backupDir)) !== previousHash) throw new Error("Backup mismatch")
+        }
+        phase = "conflict"
         if (previousHash && await hashPackageFiles(await packageFilesFromDirectory(destination)) !== previousHash) throw new Error("技能有本地修改，已保留")
         check()
-        previous = destination + `.novaflow-previous-${this.now().toISOString().replace(/[:.]/g, "-")}`
-        await rename(destination, previous)
-      } catch (error) {
-        if (error?.code !== "ENOENT") throw error
-      }
+        phase = "stage"
+        const before = join(workDir, "previous")
+        await rename(destination, before)
+        previous = before
+        if (previousHash && await hashPackageFiles(await packageFilesFromDirectory(previous)) !== previousHash) {
+          phase = "conflict"
+          throw new Error("Library entry changed during update")
+        }
+        check()
+      } else if (inLibrary) throw new Error("Library entry changed")
       await rename(staged, destination)
       moved = true
       phase = "handover"
@@ -617,16 +655,19 @@ export class MagpieHostAdapter {
       const registered = listed.skills.some((item) => item.name === name)
       if (!registered) throw new Error("Magpie Library did not report the registered alias")
       if (await hashPackageFiles(await packageFilesFromDirectory(libraryPath)) !== await hashPackageFiles(verified)) throw new Error("Magpie Library skill files do not match the verified package")
-      if (previous) await rm(previous, { recursive: true, force: true })
+      check()
       return { downloaded: true, registered, agents: registered ? targetAgents : [], available: false }
     } catch (error) {
       if (moved && !previous) await rm(destination, { recursive: true, force: true })
       if (previous) {
         if (moved) await rm(destination, { recursive: true, force: true }).catch(() => {})
-        await rename(previous, destination).catch(() => {})
+        try { await rename(previous, destination) }
+        catch { workDir = null; phase = "restore" }
       }
       const messages = {
         stage: "无法准备技能文件，请检查本机技能目录的写入权限和磁盘空间",
+        restore: "资料库暂时无法恢复，原技能仍保存在资料库的 .arkflow-update 目录中",
+        backup: "本地技能备份未通过校验，原技能已保留，请刷新后重试",
         verify: "技能复制后校验未通过，请重新下载安装",
         host: "Magpie 资料库命令不可用，请确认客户端安装完整",
         library: "Magpie 资料库目录不可用，请检查目录位置、权限和磁盘空间后重试",
@@ -638,6 +679,7 @@ export class MagpieHostAdapter {
       throw Object.assign(new Error(messages[phase], { cause: error }), { code: `HOST_SKILL_${phase.toUpperCase()}_FAILED`, libraryNameOwned: moved })
     } finally {
       await rm(staged, { recursive: true, force: true }).catch(() => {})
+      if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {})
     }
   }
 
@@ -680,6 +722,7 @@ async function packageFilesFromDirectory(root) {
       if (entry.isSymbolicLink()) throw new Error("Package contains a symbolic link")
       if (entry.isDirectory()) await walk(absolute, path)
       else if (entry.isFile()) out.push({ path, bytes: await readFile(absolute) })
+      else throw new Error("Unsupported skill file")
     }
   }
   await walk(root, "")

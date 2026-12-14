@@ -12,6 +12,8 @@ const OPERATIONS = new Set([
   "skill-store",
   "skill-detail",
   "install-store-skill",
+  "resolve-skill-conflict",
+  "forget-skill-policy",
   "enterprise-guide",
   "local-skills",
   "agents",
@@ -155,6 +157,21 @@ export function createNativeControl({
           sourceKind: String(payload.sourceKind ?? ""),
           skillId: String(payload.skillId ?? ""),
         })
+      case "forget-skill-policy":
+        capability(session, "company_skills", "请先连接企业账户")
+        skills.forgetPolicy(payload.skillId)
+        return state()
+      case "resolve-skill-conflict": {
+        capability(session, "company_skills", "请先连接企业账户")
+        const { skillId, revision, action, remember } = payload
+        if (typeof skillId !== "string" || typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision) ||
+            !["local", "company", "both"].includes(action) || typeof remember !== "boolean") {
+          throw Object.assign(new Error("请重新选择技能和处理方式"), { status: 400 })
+        }
+        const result = await skills.installFromStore({ sourceKind: "company", skillId, decision: { revision, action, remember } })
+        if (action !== "local" && result.registration !== "registered") throw new Error("企业版本未完成安装，请刷新后重试")
+        return state()
+      }
       case "install-store-skill": {
         if (payload.sourceKind === "builtin") {
           const entry = await skills.install({ ...await bundledPackage(payload.skillId), sourceKind: "builtin" })
@@ -170,6 +187,7 @@ export function createNativeControl({
           skillId: String(payload.skillId ?? ""),
           targetAgents: [],
         })
+        if (installed?.conflict) return state()
         if (installed?.registration !== "registered") {
           throw Object.assign(new Error(installed?.registrationError?.message || "技能已下载，但尚未登记到 Magpie 资料库，请重试安装"), {
             code: "PLUGIN_SKILL_REGISTRATION_FAILED", status: 409,
