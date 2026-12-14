@@ -564,7 +564,20 @@ function renderLogin() {
       address.readOnly = true
       address.value = state.login.url
       address.onclick = () => address.select()
-      hero.append(field("浏览器未打开？复制链接到本机浏览器", address))
+      const copy = button("复制登录链接", async () => {
+        const url = address.value
+        if (!state.login?.pending || state.login.url !== url) return
+        const copied = await globalThis.NovaFlowHost?.copyLogin?.(url)
+        if (!state.login?.pending || state.login.url !== url) return
+        if (copied) return toast("登录链接已复制")
+        document.getElementById("login-address")?.select()
+        toast("已选中链接，请手动复制")
+      }, "secondary")
+      copy.id = "copy-login"
+      const row = el("div", "login-link")
+      address.setAttribute("aria-label", "登录链接")
+      row.append(address, copy)
+      hero.append(row)
     }
   } else {
     const connect = button("登录 ArkFlow", () => { loginError = ""; return run("login", {}, null, null, error => { loginError = error.message }) }, "primary login-action")

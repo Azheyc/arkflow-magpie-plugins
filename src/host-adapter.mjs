@@ -10,11 +10,16 @@ import { manifestFor, hashSkillManifest } from "./skill-packages.mjs"
 const ALIAS_RE = /^[a-z0-9][a-z0-9_-]{0,79}$/
 const LIBRARY_SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/
 const AGENT_RE = /^[a-z0-9][a-z0-9_.-]{0,79}$/
-const AGENT_MODEL_DEFAULTS = [
+// Use the actual CLI field for each stock agent. An unknown two-word CLI
+// query can be interpreted as a write to the agent's first field.
+export const SETUP_AGENTS = [
   { id: "codex", name: "Codex" },
   { id: "claude", name: "Claude Code" },
   { id: "dsh", name: "DeepSeek Harness" },
+  { id: "claude-desktop", name: "Claude Desktop", providerOnly: true },
+  { id: "workbuddy", name: "WorkBuddy", providerOnly: true },
 ]
+const MODEL_AGENTS = SETUP_AGENTS.filter(agent => !agent.providerOnly)
 const NOVAFLOW_MODEL = /^novaflow-key-[a-f0-9]{20}\/\S+$/
 const GPT_SOL = /^gpt-\d+(?:\.\d+)*-sol(?:$|[-_])/i
 const MODEL_ORDER = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
@@ -403,7 +408,7 @@ export class MagpieHostAdapter {
     try {
       return detectedAgentRows((await this.run(["ls"], AGENT_CLI)).stdout)
     } catch (error) {
-      if (error.code === 1 && /^magpie: no supported agents found on this machine\s*$/.test(error.stderr)) return []
+      if (error.code === 1 && /^magpie: (?:no supported agents found on this machine|no agents on this computer(?: · [^\r\n]+)?)\s*$/.test(error.stderr)) return []
       throw new Error("暂时无法读取 Magpie 的 Agent 列表")
     }
   }
@@ -424,7 +429,7 @@ export class MagpieHostAdapter {
     const detected = new Set((await this.detectedAgents()).map(agent => agent.name))
     let configured = 0
     const failed = []
-    for (const { id, name } of AGENT_MODEL_DEFAULTS) {
+    for (const { id, name } of MODEL_AGENTS) {
       if (!detected.has(name) || disconnected[id + ".disconnected"] === "1") continue
       assertCurrent()
       const readModel = async () => {
@@ -459,19 +464,17 @@ export class MagpieHostAdapter {
     return configured
   }
 
-  async setNewSessionEffortHigh(assertCurrent) {
+  async setNewSessionEffortHigh(assertCurrent, disconnected = {}) {
     let configured = 0
     const failed = new Set()
-    const seen = new Set()
-    for (const { name, summary } of await this.detectedAgents()) {
-      if (!/^[\p{L}\p{N}][\p{L}\p{N} ._()#@+-]{0,119}$/u.test(name) || seen.has(name)) continue
-      seen.add(name)
+    const detected = new Map((await this.detectedAgents()).map(agent => [agent.name, agent.summary]))
+    for (const { id, name } of MODEL_AGENTS) {
+      const summary = detected.get(name)
+      if (!summary || disconnected[id + ".disconnected"] === "1") continue
       if (/(?:^| ·  )(?:effort|thinking) high(?:\s|$)/.test(summary)) { configured++; continue }
       assertCurrent()
       try {
-        // Agent names resolve case-insensitively. Uppercase keeps them distinct
-        // from Magpie's lowercase top-level commands, even for custom agents.
-        const { stdout } = await this.run([name.toUpperCase(), "effort", "high"], AGENT_CLI)
+        const { stdout } = await this.run([id, "effort", "high"], AGENT_CLI)
         if (/ (?:effort|thinking) high(?: \(unchanged\))?\s*$/m.test(stdout)) configured++
         else failed.add(name)
       } catch (error) {

@@ -1,6 +1,6 @@
 {
   "name": "arkflow-magpie-plugins",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "ArkFlow account, native provider synchronization and company skills for Magpie",
   "type": "module",
   "main": "./index.mjs",

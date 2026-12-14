@@ -1,5 +1,6 @@
 import { readFile, lstat, writeFile, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { SETUP_AGENTS } from "./host-adapter.mjs"
 import { randomId } from "./state-store.mjs"
 
 async function readObject(path, optional = false) {
@@ -75,13 +76,17 @@ export class ManualInitialization {
   async imageMCP(assertCurrent) {
     if (!this.host.available) throw new Error("暂时无法连接 Magpie，请重新打开插件页面后重试")
     const applied = (await readObject(join(this.directory, "applied.json"), true)).value
+    const disconnected = await this.disconnectedAgents()
+    const detected = new Set((await this.host.detectedAgents()).map(agent => agent.name))
     const agents = []
-    for (const [id, entry] of Object.entries(applied)) {
-      const model = entry?.fields?.model
-      if (!/^[a-z0-9][a-z0-9_.-]{0,79}$/.test(id) || typeof model !== "string" || !model || /\s/.test(model)) continue
-      const current = await this.host.run([id, "model"])
+    for (const { id, name, providerOnly } of SETUP_AGENTS) {
+      if (!detected.has(name) || disconnected[id + ".disconnected"] === "1") continue
+      const field = providerOnly ? "provider" : "model"
+      const expected = applied[id]?.fields?.[field]
+      if (providerOnly ? expected !== "magpie" : typeof expected !== "string" || !expected || /\s/.test(expected)) continue
+      const current = await this.host.run([id, field], { env: { NO_COLOR: "1" } })
       const output = current.stdout.replace(/\x1b\[[0-9;]*m/g, "").trim()
-      if (output.endsWith(" " + model)) agents.push(id)
+      if (output.endsWith(` ${field} ${expected}`)) agents.push(id)
     }
     const path = join(this.directory, "library.json")
     const library = (await readObject(path, true)).value
@@ -91,11 +96,15 @@ export class ManualInitialization {
     }
     const backups = this.backupStore.read()
     if (!Object.hasOwn(backups, "mcp")) this.backupStore.write({ ...backups, mcp: existing || null })
-    const targets = [...new Set([...(existing?.agents || []), ...agents])].filter(id => /^[a-z0-9][a-z0-9_.-]{0,79}$/.test(id)).sort()
+    // The CLI replaces the complete list. Never drop earlier user assignments.
+    const targets = [...new Set([...(existing?.agents || []), ...agents])].sort()
     assertCurrent()
     if (!existing) {
       await this.host.run(["library", "mcp", "add", "magpie-image", this.host.magpiePath, "mcp", "image", "agents=" + (targets.join(",") || "none")], { timeout: 60_000 })
     } else if (targets.some(id => !existing.agents?.includes(id))) {
+      if (targets.some(id => typeof id !== "string" || !/^[a-z0-9][a-z0-9_.-]*(?:@wsl:[^,\s]+)?$/.test(id))) {
+        throw new Error("请在 Magpie 资料库中确认 magpie-image 的现有 Agent 关联")
+      }
       await this.host.run(["library", "mcp", "agents", "magpie-image", targets.join(",")], { timeout: 60_000 })
     }
     let afterData = (await readObject(path)).value
@@ -107,7 +116,7 @@ export class ManualInitialization {
     }
     const after = afterData.mcp?.find(item => item.name === "magpie-image")
     if (!after || after.command !== this.host.magpiePath || JSON.stringify(after.args) !== JSON.stringify(["mcp", "image"]) || !targets.every(id => after.agents?.includes(id)) || agents.some(id => !linked(id))) throw new Error("MCP 安装或 Agent 关联尚未确认，请重试")
-    return targets.length ? `已安装并关联 ${targets.length} 个已接管 Agent` : "已安装，当前没有已接管的 Agent"
+    return agents.length ? `已安装并关联 ${agents.length} 个已接管 Agent` : "已安装，当前没有已接管的 Agent"
   }
   async options() {
     const settings = (await readObject(join(this.directory, "settings.json"), true)).value
@@ -157,10 +166,14 @@ export class ManualInitialization {
     throw new Error("尚未获取到可用生图模型，请先点击立即同步或在 Magpie 供应商页面获取模型")
   }
 
+  async disconnectedAgents() {
+    return (await readObject(join(this.directory, "stash.json"), true)).value
+  }
+
   async configureAgentModels({ repairOnly = false, assertCurrent }) {
     const providers = this.accounts.projection().native?.providers || []
     if (!providers.length) return 0
-    const { value: disconnected } = await readObject(join(this.directory, "stash.json"), true)
+    const disconnected = await this.disconnectedAgents()
     return this.host.configureAgentModels(providers, { repairOnly, disconnected, assertCurrent })
   }
 
@@ -185,7 +198,7 @@ export class ManualInitialization {
       }])
       tasks.push(
         ["agentEffort", async () => {
-          const count = await this.host.setNewSessionEffortHigh(assertCurrent)
+          const count = await this.host.setNewSessionEffortHigh(assertCurrent, await this.disconnectedAgents())
           return count ? `已将 ${count} 个 Agent 的新会话默认思考强度设为高` : "暂无支持高思考强度的 Agent"
         }],
         ["automaticRoutingGroups", async () => {
