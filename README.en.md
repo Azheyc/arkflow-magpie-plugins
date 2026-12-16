@@ -1,16 +1,18 @@
-# ArkFlow for Magpie 2.0.21
+# ArkFlow for Magpie 2.0.22
 
 Use ArkFlow group models, bundled skills and company skills in stock Magpie. Magpie 0.1.5235 or newer is recommended.
 
 ## Installation and sign-in
 
-1. Search for `arkflow` in Magpie Discover and install `arkflow-magpie-plugins`, or extract `arkflow-magpie-plugins-2.0.21-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
+1. Search for `arkflow` in Magpie Discover and install `arkflow-magpie-plugins`. If the community plugin list is unavailable, clear the search, paste `npm:arkflow-magpie-plugins` into the install field at the bottom of Discover and select **Install**. The CLI equivalent is `magpie plugin add npm:arkflow-magpie-plugins`. Alternatively, extract `arkflow-magpie-plugins-2.0.22-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
 2. Open ArkFlow in the sidebar and choose **Sign in to ArkFlow**. Sign in and confirm in your system browser. If the browser does not open, choose **Copy sign-in link** and paste it into a browser on the same computer. Older versions select the link for manual copying. Users upgrading from 1.7.1 authorize once again.
 3. Return to Magpie to see progress. The plugin syncs models and skills, then sets up image generation. Select **Done** to enter the plugin. Each authorized model key gets a native provider. Group names marked Claude use Anthropic Messages, and those marked GPT use OpenAI Responses. Other groups, including groups marked with both names, use Chat Completions and Responses. Model selection, image/video configuration and inference use Magpie’s native settings. If no groups are available, check your platform account permissions.
 
 The plugin connects to [ArkFlow](https://www.ycnovaflow.vip) and stores the account grant in its private directory. Signing out revokes this login and clears owned connections. Manually customized connections can produce a conflict. Installed skills remain in the Library.
 
 To upgrade from `novaflow-magpie-plugins`, remove the old plugin in Magpie (there is no need to sign out of ArkFlow), then search for and install `arkflow-magpie-plugins`, or add the extracted new ZIP folder. Keep your Magpie data directory. Your sign-in, skills, and model references are preserved. Future updates use the new package name. Restore a custom plugin service port in its options if you used one. Previous versions remain available in the release history.
+
+Background sync runs every 24 hours. Sign-in, plugin startup and **Sync now** trigger an immediate sync and restart the timer on completion. Each sync asks Magpie to refetch the models of each enabled ArkFlow group even when grants are unchanged. Disabled providers and manually modified connections are skipped.
 
 Sync failures list the affected group, provider, and reason. Select **Reset** and confirm to restore that managed provider’s connection and fetch its models. Custom connection settings are removed. The provider’s ID, name, and enabled state are preserved.
 

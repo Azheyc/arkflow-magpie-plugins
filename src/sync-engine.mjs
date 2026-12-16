@@ -149,8 +149,7 @@ export class SyncEngine {
 
   nextDelay() {
     if (this.failures) return Math.min(this.config.retryMaxMs, 1000 * 2 ** Math.min(8, this.failures - 1))
-    const jitter = 1 + (Math.random() * 2 - 1) * this.config.pollingJitter
-    return Math.max(1000, Math.round(this.config.pollingMs * jitter))
+    return this.config.pollingMs
   }
 
   schedule(delay = this.nextDelay()) {
@@ -257,12 +256,17 @@ export class SyncEngine {
         this.state.errorCode = error.code || "SKILLS_FAILED"
       }
       if (generation !== this.session.generation || signal.aborted) throw Object.assign(new Error("Stale sync response"), { code: "SYNC_STALE_RESPONSE" })
+      // The account revision tracks grants, not each provider's live model list.
+      // Startup (including browser sign-in), polls and manual sync all refetch it.
+      const providerSync = reset ? { signal, refresh: false, reset } : { signal, refresh: true }
       if (unchanged) {
-        const native = await this.nativeProviders?.reconcile({ signal, refresh: ["native", "page", "manual", "models", "login"].includes(reason) })
+        const native = await this.nativeProviders?.reconcile(providerSync)
+        if (generation !== this.session.generation || signal.aborted) return this.projection()
         const nativeFailure = native?.failures?.length > 0
         if (this.nativeProviders) this.state.components.keys = nativeFailure ? "failed" : "success"
         this.state.components.skills = !companySkills ? "unknown" : storeFailure ? "failed" : "success"
         this.state.status = storeFailure || nativeFailure ? "partial" : "ready"
+        if (this.state.status === "ready") this.state.lastSuccessAt = new Date(this.now()).toISOString()
         this.state.stale = false
         this.failures = 0
         this.saveState()
@@ -276,7 +280,7 @@ export class SyncEngine {
       let resetStale = false
       try {
         credentialProjection = await this.credentials.load({ snapshot, signal })
-        const native = await this.nativeProviders?.reconcile({ signal, refresh: ["native", "page", "manual", "models", "login"].includes(reason), ...(reset ? { reset } : {}) })
+        const native = await this.nativeProviders?.reconcile(providerSync)
         resetApplied = native?.resetApplied === true
         if (native?.failures?.length) throw Object.assign(new Error(native.failures[0].message), { code: native.failures[0].code })
         components.keys = "success"

@@ -1,5 +1,5 @@
 export const PLUGIN_ID = "novaflow"
-export const PLUGIN_VERSION = "2.0.21"
+export const PLUGIN_VERSION = "2.0.22"
 export const PRODUCTION_ORIGIN = "https://www.ycnovaflow.vip"
 export const PRODUCTION_ORIGIN_ALIASES = Object.freeze([
   PRODUCTION_ORIGIN,
@@ -31,8 +31,7 @@ export function createRuntimeConfig() {
     serviceHost: SERVICE_HOST,
     servicePort: SERVICE_PORT,
     apiPrefix: "/api/novaflow/v1/plugin",
-    pollingMs: 60_000,
-    pollingJitter: 0.2,
+    pollingMs: 24 * 60 * 60_000,
     retryMaxMs: 5 * 60_000,
     requestTimeoutMs: 15_000,
     maxResponseBytes: 8 << 20,

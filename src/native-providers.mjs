@@ -283,7 +283,9 @@ export class NativeProviderSync {
       failureScope = !clear
       pending = { failures, migrationRequired, providers: [] }
       const previousProviders = new Map(this.accounts.native.providers.map(provider => [provider.id, provider]))
-      this.accounts.setNativeState(pending)
+      // Keep still-authorized counts visible while Magpie refreshes groups in sequence.
+      const retained = [...previousProviders.values()].filter(item => desired.has(item.id) && nextEntries[item.id]?.keyId === item.keyId)
+      this.accounts.setNativeState({ ...pending, providers: retained })
       targets = { entries: nextEntries, providers, queue, iconQueue, previousProviders }
     } finally { release() }
 
