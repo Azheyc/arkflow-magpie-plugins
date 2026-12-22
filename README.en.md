@@ -1,10 +1,10 @@
-# ArkFlow for Magpie 2.0.22
+# ArkFlow for Magpie 2.0.23
 
 Use ArkFlow group models, bundled skills and company skills in stock Magpie. Magpie 0.1.5235 or newer is recommended.
 
 ## Installation and sign-in
 
-1. Search for `arkflow` in Magpie Discover and install `arkflow-magpie-plugins`. If the community plugin list is unavailable, clear the search, paste `npm:arkflow-magpie-plugins` into the install field at the bottom of Discover and select **Install**. The CLI equivalent is `magpie plugin add npm:arkflow-magpie-plugins`. Alternatively, extract `arkflow-magpie-plugins-2.0.22-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
+1. Search for `arkflow` in Magpie Discover and install `arkflow-magpie-plugins`. If the community plugin list is unavailable, clear the search, paste `npm:arkflow-magpie-plugins` into the install field at the bottom of Discover and select **Install**. The CLI equivalent is `magpie plugin add npm:arkflow-magpie-plugins`. Alternatively, extract `arkflow-magpie-plugins-2.0.23-production.zip` into a permanent folder. Add the folder containing `package.json` on Magpie’s Plugins page. When upgrading a directory installation, disable and remove the old plugin entry before adding the new folder.
 2. Open ArkFlow in the sidebar and choose **Sign in to ArkFlow**. Sign in and confirm in your system browser. If the browser does not open, choose **Copy sign-in link** and paste it into a browser on the same computer. Older versions select the link for manual copying. Users upgrading from 1.7.1 authorize once again.
 3. Return to Magpie to see progress. The plugin syncs models and skills, then sets up image generation. Select **Done** to enter the plugin. Each authorized model key gets a native provider. Group names marked Claude use Anthropic Messages, and those marked GPT use OpenAI Responses. Other groups, including groups marked with both names, use Chat Completions and Responses. Model selection, image/video configuration and inference use Magpie’s native settings. If no groups are available, check your platform account permissions.
 
@@ -21,6 +21,7 @@ After the ArkFlow server enables account group sync, the plugin syncs the model 
 Sign-in setup is limited to five built-in agents. Existing settings and assignments for other agents are preserved.
 
 - **Codex, DeepSeek Harness, Claude Code** get an available ArkFlow GPT Sol model when they have no model selected, preferring stable groups. New sessions default to High effort where supported.
+- For Codex connected through Magpie, setup enables background compaction. Memory extraction and consolidation use `gpt-6.1-terra` from the current synced provider or another synced provider, preferring stable groups. If unavailable, the previous memory settings remain in place.
 - **Claude Desktop and WorkBuddy** keep their provider and model selections. Setup can link the image tool when already connected to Magpie, without switching the sign-in mode.
 
 **Sync now** uses GPT Sol to repair stale ArkFlow model references and keeps the same Sol model when it is still available. Working choices, custom models, and explicitly disconnected agents are preserved.

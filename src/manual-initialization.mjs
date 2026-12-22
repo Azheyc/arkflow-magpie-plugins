@@ -20,6 +20,7 @@ async function readObject(path, optional = false) {
 
 const DEFAULT_IMAGE_MODEL = "gpt-image-2.6"
 const UPDATE_SETTINGS = { updateChannel: "daily", noAutoDownload: false, autoRestart: true, noAutoUpdate: false }
+const CODEX_MEMORY_MODEL = "gpt-6.1-terra"
 
 export class ManualInitialization {
   constructor({ host, accounts, markerStore, backupStore, directory }) {
@@ -177,6 +178,63 @@ export class ManualInitialization {
     return this.host.configureAgentModels(providers, { repairOnly, disconnected, assertCurrent })
   }
 
+  async initializeCodexMemory(assertCurrent) {
+    const disconnected = await this.disconnectedAgents()
+    const applied = (await readObject(join(this.directory, "applied.json"), true)).value
+    const selected = applied.codex?.fields?.model
+    const inactive = { skipped: "Codex 未接入 Magpie，保留原有设置" }
+    if (disconnected["codex.disconnected"] === "1" || !selected || selected === "default") return inactive
+    if (!(await this.host.detectedAgents()).some(agent => agent.name === "Codex")) return inactive
+
+    const cli = async (...args) => {
+      assertCurrent()
+      try {
+        const { stdout } = await this.host.run(args, { env: { NO_COLOR: "1" }, timeout: 30_000 })
+        return stdout.replace(/\x1b\[[0-9;]*m/g, "")
+      } catch {
+        assertCurrent()
+        throw new Error("无法应用 Codex 后台压缩或记忆模型，请在 Magpie 中检查 Codex 接入状态后重试")
+      }
+    }
+    // An unknown two-word query can be interpreted as a new primary model on old hosts.
+    const fields = /^fields:\s*(.+)$/m.exec(await cli("codex", "--help"))?.[1].split(/,\s*/) || []
+    if (!fields.includes("memories")) return { skipped: "当前 Magpie 版本尚不支持选择 Codex 记忆模型" }
+    const readModel = async () => /^Codex model (?:magpie\/)?(\S+)\s*$/m.exec(await cli("codex", "model"))?.[1]
+    const current = await readModel()
+    if (!current || current !== selected.replace(/^magpie\//, "")) return inactive
+    const visible = new Set((await cli("models", "codex")).split(/\r?\n/).map(line => /^ {2}(?:magpie\/)?(\S+)/.exec(line)?.[1]))
+    if (!visible.has(current) && !visible.has(current.replace(/\[1m\]$/, ""))) return inactive
+
+    const native = this.accounts.projection().native
+    const candidates = (native?.providers || []).filter(provider =>
+      /^novaflow-key-[a-f0-9]{20}$/.test(provider.id) && !provider.off && !provider.emptyCatalog
+      && !native.failures?.some(item => item.id === provider.id)
+      && provider.models?.some(model => model.id === CODEX_MEMORY_MODEL && !model.draws && !model.films)
+      && visible.has(provider.id + "/" + CODEX_MEMORY_MODEL))
+    const provider = candidates.find(item => current.startsWith(item.id + "/"))
+      || candidates.find(item => /稳定|\bstable\b/i.test(item.groupName || "")) || candidates[0]
+
+    // Magpie only propagates its async_compaction setting when wiring Codex.
+    // Reapply the same visible model, letting Magpie handle old Codex versions and user overrides.
+    const checkModel = async () => {
+      if (await readModel() !== current || (await this.disconnectedAgents())["codex.disconnected"] === "1") {
+        throw new Error("Codex 接入状态或模型已变化，请重试初始化")
+      }
+    }
+    assertCurrent()
+    await this.saveSettings({ codexAsyncCompact: true }, assertCurrent)
+    await checkModel()
+    await cli("codex", "model", "magpie/" + current)
+    await checkModel()
+    if (!provider) return { skipped: "已开启后台压缩，未找到可用的 gpt-6.1-terra，保留原有记忆模型" }
+    const reference = provider.id + "/" + CODEX_MEMORY_MODEL
+    await cli("codex", "memories", "magpie/" + reference)
+    if ((await cli("codex", "memories")).trim() !== "Codex memories " + reference) {
+      throw new Error("Magpie 未能保存 Codex 记忆整理模型，请重试")
+    }
+    return "已开启 Codex 后台压缩，记忆整理模型设为 " + CODEX_MEMORY_MODEL
+  }
+
   async apply({ imageModel = "", automatic = false, assertCurrent = () => {} } = {}) {
     const marker = this.markerStore.read()
     marker.fields = {}
@@ -197,6 +255,7 @@ export class ManualInitialization {
         return count ? `已为 ${count} 个 Agent 设置 ArkFlow 模型` : "暂无需要自动设置模型的 Agent"
       }])
       tasks.push(
+        ["codexMemory", () => this.initializeCodexMemory(assertCurrent)],
         ["agentEffort", async () => {
           const count = await this.host.setNewSessionEffortHigh(assertCurrent, await this.disconnectedAgents())
           return count ? `已将 ${count} 个 Agent 的新会话默认思考强度设为高` : "暂无支持高思考强度的 Agent"
@@ -222,8 +281,12 @@ export class ManualInitialization {
       this.markerStore.write(marker)
       try {
         const message = await task()
-        marker.fields[id] = message ? { status: "success", message, ...(id === "imageGen" ? { hostValidated: true } : {}) }
-          : { status: "skipped", message: "暂无可自动选择的生图模型，可在 Magpie 设置中选择。" }
+        if (message && typeof message === "object" && typeof message.skipped === "string") {
+          marker.fields[id] = { status: "skipped", message: message.skipped }
+        } else {
+          marker.fields[id] = message ? { status: "success", message, ...(id === "imageGen" ? { hostValidated: true } : {}) }
+            : { status: "skipped", message: "暂无可自动选择的生图模型，可在 Magpie 设置中选择。" }
+        }
       }
       catch (error) { marker.fields[id] = { status: "failed", message: error.message } }
       assertCurrent()

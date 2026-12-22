@@ -682,6 +682,7 @@ function renderLoginSetup(setup) {
     agentModels: "正在选择 Agent 的默认模型…",
     mcp: "正在关联 Magpie 生图工具…",
     imageGen: "正在设置生图模型…",
+    codexMemory: "正在设置 Codex 后台压缩和记忆整理模型…",
     agentEffort: "正在设置新会话默认思考强度…",
     automaticRoutingGroups: "正在关闭自动创建路由组…",
     autostart: "正在开启 Magpie 开机自启…",
