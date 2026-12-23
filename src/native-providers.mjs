@@ -83,6 +83,11 @@ function connectionFor(config, row) {
   // ArkFlow can report platform=openai for every family, including Claude.
   // Use the server's group name, never the user's editable provider or Key name.
   const group = String(row.group_name || "").normalize("NFKC").toLowerCase()
+  const platform = String(row.platform || "").normalize("NFKC").toLowerCase()
+  const domesticBrand = /(?:^|[^a-z0-9])(?:deepseek|qwen|tongyi|kimi|moonshot|doubao|volcengine|zhipu|chatglm|glm|baichuan|minimax|abab|hunyuan|yuanbao|stepfun|iflytek|spark|wenxin|ernie|baidu|sensechat|sensetime|pangu|huawei|siliconflow|modelscope|lingyiwanwu|01\.ai)(?:$|[^a-z0-9])/.test(group)
+  const domesticChineseBrand = /国产|通义|千问|豆包|月之暗面|智谱|百川|混元|元宝|阶跃|讯飞|星火|文心|商汤|盘古|华为|硅基流动|零一万物|面壁|书生|昆仑|天工|紫东太初/.test(group)
+  const domesticPlatform = /^(?:deepseek|qwen|tongyi|kimi|moonshot|doubao|volcengine|zhipu|chatglm|glm|baichuan|minimax|hunyuan|yuanbao|stepfun|iflytek|spark|wenxin|ernie|baidu|sensechat|sensetime|pangu|huawei|siliconflow|modelscope|lingyiwanwu|01\.ai)(?:$|[-_.])/.test(platform)
+  if (domesticBrand || domesticChineseBrand || domesticPlatform) return { ...base, chat: root + "/v1", baseAPI: "chat" }
   const claude = /(?:^|[^a-z])claude(?![a-z])/.test(group)
   const gpt = /(?:^|[^a-z])(?:chat)?gpt(?![a-z])/.test(group)
   if (claude && !gpt) return { ...base, anthropic: root, baseAPI: "anthropic" }
