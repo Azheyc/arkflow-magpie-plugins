@@ -77,7 +77,11 @@ export class SessionManager {
     const authenticated = this.state.status === "authenticated"
     return {
       status: this.state.status ?? "signed_out",
-      setup: authenticated && this.state.setupStage ? { id: this.state.loginRevision, stage: this.state.setupStage } : null,
+      setup: authenticated && this.state.setupStage ? {
+        id: this.state.manualSetupId || this.state.loginRevision,
+        stage: this.state.setupStage,
+        ...(this.state.manualSetupId ? { manual: true } : {}),
+      } : null,
       userId: authenticated ? this.state.userId ?? null : null,
       displayName: authenticated ? this.state.displayName ?? "" : "",
       accountMode: authenticated ? this.state.accountMode ?? null : null,
@@ -151,6 +155,17 @@ export class SessionManager {
     return { accountId, bootstrap }
   }
 
+  startManualSetup() {
+    const state = this.projection()
+    if (state.status !== "authenticated" || state.setup) return null
+    const id = randomId()
+    this.state.manualSetupId = id
+    this.state.setupStage = "sync"
+    this.state.setupPid = process.pid
+    this.persist()
+    return id
+  }
+
   setSetupStage(id, from, stage, { worker = false } = {}) {
     const setup = this.projection().setup
     if (!setup || setup.id !== id || setup.stage !== from) return false
@@ -160,6 +175,7 @@ export class SessionManager {
     }
     this.state.setupPid = process.pid
     this.state.setupStage = stage
+    if (!stage) delete this.state.manualSetupId
     this.persist()
     return true
   }
@@ -283,6 +299,7 @@ export class SessionManager {
     const accountId = String(bootstrap.user_id ?? this.state.userId ?? "")
     const switched = accountId && this.state.accountId && accountId !== this.state.accountId
     if (switched) {
+      delete this.state.manualSetupId
       this.state.loginRevision = randomId()
       this.state.setupStage = "sync"
       this.state.setupPid = process.pid

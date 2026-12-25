@@ -126,6 +126,8 @@ input[type="checkbox"] { width: 14px; height: 14px; margin: 0; flex: none; accen
 /* Plugin state uses quiet rows, separate from the imported discovery cards. */
 .sync-summary { border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .sync-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-bottom: 20px; }
+.summary-actions { display: flex; gap: 6px; flex: none; }
+button.text.initialize-action { height: 27px; padding: 0 10px; border: 1px solid var(--line); background: var(--pill); color: var(--fg-2); font-weight: 500; white-space: nowrap; }
 .summary-main { gap: 8px; min-width: 0; flex-wrap: wrap; }
 .summary-main > strong { font-size: 12px; font-weight: 500; }
 .summary-detail { gap: 6px 14px; color: var(--muted); font-size: 11px; flex-wrap: wrap; }
@@ -244,7 +246,8 @@ footer button { padding: 1px 0; color: var(--accent); font-size: 11px; }
   .page-header { align-items: flex-start; }
   .account-summary { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .account-text { max-width: 140px; }
-  .sync-summary { align-items: flex-start; gap: 8px; }
+  .sync-summary { align-items: flex-start; flex-wrap: wrap; gap: 8px; }
+  .summary-actions { margin-left: auto; }
   .summary-detail { flex-basis: 100%; gap: 5px 12px; }
   .summary-main > .summary-detail { margin-left: 14px; }
   .section-heading { flex-wrap: wrap; }

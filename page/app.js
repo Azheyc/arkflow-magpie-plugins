@@ -124,7 +124,7 @@ async function run(operation, payload = {}, message = "已完成", after, onErro
   } finally {
     busy = false
     render()
-    if (operation === "login" && state?.login?.pending) polling.retry()
+    if ((operation === "login" && state?.login?.pending) || (["initialize-config", "retry-setup"].includes(operation) && state?.session?.setup)) polling.retry()
   }
 }
 
@@ -199,7 +199,11 @@ function renderSummary() {
   const amount = state.sync?.usage?.[storeModel.enterprise(state) ? "company" : "personal"]?.available
   if (amount != null) detail.append(el("span", "", `可用余额 ¥${amount}`))
   text.append(detail)
-  summary.append(text, button("立即同步", syncNow, "sync-action"))
+  const actions = el("div", "summary-actions")
+  const initialize = button("配置初始化", () => run("initialize-config", {}, null), "initialize-action")
+  initialize.id = "initialize-config"
+  actions.append(initialize, button("立即同步", syncNow, "sync-action"))
+  summary.append(text, actions)
   root.append(summary)
   const failures = state.accounts?.native?.failures || []
   if (failures.length) root.append(renderSyncFailures(failures))
@@ -672,13 +676,14 @@ function renderLogin() {
 }
 
 function renderLoginSetup(setup) {
-  const { stage, id } = setup
+  const { stage, id, manual } = setup
   const failed = stage === "sync_error" || stage === "config_error"
   const settled = failed || stage === "done"
-  const imageNote = state.defaults?.results?.find(item => item.id === "imageGen" && item.status === "skipped")?.message
+  const setupNotes = (state.defaults?.results || []).filter(item => ["imageGen", "agentContext"].includes(item.id) && item.status === "skipped").map(item => item.message)
   const syncFailures = stage === "sync_error" ? state.accounts?.native?.failures || [] : []
   let detail = ""
   if (stage === "config" && state.defaults?.status === "running") detail = ({
+    agentContext: "正在设置最长上下文和长对话压缩…",
     agentModels: "正在选择 Agent 的默认模型…",
     mcp: "正在关联 Magpie 生图工具…",
     imageGen: "正在设置生图模型…",
@@ -691,15 +696,15 @@ function renderLoginSetup(setup) {
   if (stage === "config_error") detail = state.defaults?.results?.filter(item => item.status === "failed").map(item => item.message).join(" · ")
   if (stage === "sync_error" && !syncFailures.length) detail = state.sync?.errorCode || "账户数据未完全同步，请检查网络后重试。"
   const conflicts = storeModel.pendingConflicts(state).length
-  const view = JSON.stringify([id, stage, busy, pageError, imageNote, detail, syncFailures, conflicts])
+  const view = JSON.stringify([id, stage, manual, busy, pageError, setupNotes, detail, syncFailures, conflicts])
   if (!setupDialog.open || setupView !== view) {
     const card = el("div", "setup-card"), mark = el("img", "brand-icon")
     mark.src = "logo.png"
     mark.alt = ""
-    const title = el("h1", "", failed ? "部分设置需要处理" : settled ? "同步完成" : "正在准备 ArkFlow")
+    const title = el("h1", "", failed ? "部分设置需要处理" : settled ? (manual ? "配置初始化完成" : "同步完成") : (manual ? "正在初始化配置" : "正在准备 ArkFlow"))
     title.id = "setup-title"
     title.setAttribute("aria-live", "polite")
-    const subtitle = el("p", "setup-subtitle", failed ? "可以重新同步，或先进入插件。" : settled ? (conflicts ? `有 ${conflicts} 项技能待处理，可进入技能商店查看。` : "现在可以开始使用你的工作区。") : "正在同步账户数据并配置 Magpie。")
+    const subtitle = el("p", "setup-subtitle", failed ? (manual ? "可以重试，或返回插件。" : "可以重新同步，或先进入插件。") : settled ? (conflicts ? `有 ${conflicts} 项技能待处理，可进入技能商店查看。` : "现在可以开始使用你的工作区。") : "正在同步账户数据并配置 Magpie。")
     const steps = el("ol", "setup-steps")
     const syncState = stage === "sync" ? "running" : stage === "sync_error" ? "failed" : "done"
     const configState = { sync: "pending", sync_error: "pending", config: "running", config_error: "failed", done: "done" }[stage]
@@ -713,12 +718,12 @@ function renderLoginSetup(setup) {
     card.append(mark, title, subtitle, steps)
     if (syncFailures.length) card.append(renderSyncFailures(syncFailures))
     if (detail) card.append(el("p", failed ? "inline-error" : "setup-note", detail))
-    if (settled && imageNote && stage !== "sync_error") card.append(el("p", "setup-note", imageNote))
+    if (settled && stage !== "sync_error") for (const note of setupNotes) card.append(el("p", "setup-note", note))
     if (pageError) card.append(el("p", "inline-error", pageError), button("重新连接", retryConnection))
     const actions = el("div", "setup-actions")
     const showError = error => { pageError = error.message }
     if (failed) actions.append(button("重试", () => run("retry-setup", { id }, null, null, showError), "secondary"))
-    const finish = button(failed ? "进入插件" : "完成", async () => {
+    const finish = button(failed ? (manual ? "返回插件" : "进入插件") : "完成", async () => {
       if (await run("finish-setup", { id }, null, null, showError)) await refreshResources(true, false)
     }, "primary")
     finish.dataset.unavailable = String(!settled)

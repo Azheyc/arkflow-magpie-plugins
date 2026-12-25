@@ -4,6 +4,7 @@ import { bundledSkills, bundledPackage } from "./bundled-skills.mjs"
 const OPERATIONS = new Set([
   "login",
   "cancel-login",
+  "initialize-config",
   "finish-setup",
   "retry-setup",
   "status",
@@ -86,6 +87,15 @@ export function createNativeControl({
     }
   }
 
+  function runSetup(id) {
+    // An earlier poll may still be completing. Match the current setup before
+    // starting a fresh sync, so a queued action cannot configure another account.
+    void Promise.resolve(sync.running).catch(() => {}).then(() => {
+      const setup = session.projection().setup
+      if (setup?.id === id && setup.stage === "sync") return sync.syncNow("login")
+    }).catch(() => session.setSetupStage(id, "sync", "sync_error"))
+  }
+
   async function command({ operation, payload = {}, auth = null } = {}) {
     if (!OPERATIONS.has(operation)) {
       throw Object.assign(new Error("Unknown ArkFlow native command"), {
@@ -101,6 +111,13 @@ export function createNativeControl({
       case "cancel-login": login.cancel(); return state()
       case "status":
         return state()
+      case "initialize-config": {
+        authenticated(session, "请先登录 ArkFlow")
+        const id = session.startManualSetup()
+        if (!id) throw Object.assign(new Error("已有配置初始化任务，请稍后重试"), { status: 409 })
+        runSetup(id)
+        return state()
+      }
       case "finish-setup":
       case "retry-setup": {
         authenticated(session, "请先登录 ArkFlow")
@@ -110,14 +127,7 @@ export function createNativeControl({
         if (!allowed.includes(setup?.stage) || !session.setSetupStage(payload.id, setup.stage, retry ? "sync" : null)) {
           throw Object.assign(new Error("同步状态已变化，请刷新后重试"), { status: 409 })
         }
-        if (retry) {
-          // A poll that began before this click may still be completing.
-          const id = setup.id
-          void Promise.resolve(sync.running).catch(() => {}).then(() => {
-            const current = session.projection().setup
-            if (current?.id === id && current.stage === "sync") return sync.syncNow("login")
-          }).catch(() => session.setSetupStage(id, "sync", "sync_error"))
-        }
+        if (retry) runSetup(setup.id)
         return state()
       }
       case "sync": {

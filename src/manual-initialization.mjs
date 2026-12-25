@@ -21,6 +21,9 @@ async function readObject(path, optional = false) {
 const DEFAULT_IMAGE_MODEL = "gpt-image-2.6"
 const UPDATE_SETTINGS = { updateChannel: "daily", noAutoDownload: false, autoRestart: true, noAutoUpdate: false }
 const CODEX_MEMORY_MODEL = "gpt-6.1-terra"
+const CONTEXT_CAP = 300_000
+// The only agents in SETUP_AGENTS with a native Long conversations window.
+const COMPACTION_AGENTS = ["codex", "claude"]
 
 export class ManualInitialization {
   constructor({ host, accounts, markerStore, backupStore, directory }) {
@@ -178,6 +181,35 @@ export class ManualInitialization {
     return this.host.configureAgentModels(providers, { repairOnly, disconnected, assertCurrent })
   }
 
+  async initializeAgentContext(assertCurrent) {
+    const settingsPath = join(this.directory, "settings.json")
+    const defaultWindow = (settings, id) => settings.agentCompacts?.[id]?.full === true && settings.agentCompacts[id].default === true
+    const settings = (await readObject(settingsPath, true)).value
+    const pending = COMPACTION_AGENTS.filter(id => !defaultWindow(settings, id))
+    if (settings.contextCap !== CONTEXT_CAP || pending.length) {
+      const run = async (...args) => {
+        assertCurrent()
+        try { return await this.host.run(["model", ...args], { env: { NO_COLOR: "1" }, timeout: 30_000 }) }
+        catch {
+          assertCurrent()
+          throw new Error("无法应用最长上下文或长对话压缩设置，请在 Magpie 中检查后重试")
+        }
+      }
+      const { stdout } = await run("--help")
+      if (!stdout.includes("magpie model context-cap ") || !stdout.includes("magpie model compact <agent> [every|off|window|")) {
+        return { skipped: "当前 Magpie 版本不支持自动设置最长上下文和默认窗口" }
+      }
+      // The native setters also regenerate the catalogs used by connected Agents.
+      if (settings.contextCap !== CONTEXT_CAP) await run("context-cap", String(CONTEXT_CAP))
+      for (const id of pending) await run("compact", id, "window")
+      const saved = (await readObject(settingsPath)).value
+      if (saved.contextCap !== CONTEXT_CAP || COMPACTION_AGENTS.some(id => !defaultWindow(saved, id))) {
+        throw new Error("Magpie 未保存最长上下文或长对话压缩设置，请重试")
+      }
+    }
+    return "最长上下文设为 300K，Codex 和 Claude Code 使用默认窗口"
+  }
+
   async initializeCodexMemory(assertCurrent) {
     const disconnected = await this.disconnectedAgents()
     const applied = (await readObject(join(this.directory, "applied.json"), true)).value
@@ -250,7 +282,7 @@ export class ManualInitialization {
       }],
     ]
     if (automatic) {
-      tasks.unshift(["agentModels", async () => {
+      tasks.unshift(["agentContext", () => this.initializeAgentContext(assertCurrent)], ["agentModels", async () => {
         const count = await this.configureAgentModels({ assertCurrent })
         return count ? `已为 ${count} 个 Agent 设置 ArkFlow 模型` : "暂无需要自动设置模型的 Agent"
       }])
